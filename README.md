@@ -598,6 +598,21 @@ scripts/build_siesta_native.sh --parallel-netcdf
 The script builds a cached MPI HDF5/NetCDF-C/NetCDF-Fortran stack; alternatively,
 point `NC_CONFIG`/`NF_CONFIG`/`NETCDF_ROOT` at an existing parallel installation.
 
+On a Linux node without root, MPI or the math libraries, build the missing
+toolchain first (OpenMPI, OpenBLAS, ScaLAPACK, FFTW; see
+[`scripts/build_siesta_toolchain.sh`](scripts/build_siesta_toolchain.sh)):
+
+```bash
+scripts/build_siesta_toolchain.sh --check-only
+scripts/build_siesta_toolchain.sh
+source build/siesta-toolchain/install/env.sh
+scripts/build_siesta_native.sh --parallel-netcdf
+```
+
+The complete from-scratch walkthrough (host prerequisites, toolchain, SIESTA,
+verification and the optional Python test environment) is
+[`scripts/BUILD_SIESTA_FROM_SCRATCH.md`](scripts/BUILD_SIESTA_FROM_SCRATCH.md).
+
 ### Opt-in real tests
 
 These need a QCOMP build (`ASI_LIB_PATH`, `SIESTA_PP_PATH`), local or in the

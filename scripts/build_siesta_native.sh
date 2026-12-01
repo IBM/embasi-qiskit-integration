@@ -800,14 +800,21 @@ fi
 # Put the freshly built libint first so a distro libint (which may use
 # MAX_AM_ERI=7) can never win the pkg-config lookup.  SIESTA's libint search
 # prefers pkg-config before its CMake package; the .pc file points at our
-# static libint/libderiv and has no C++ runtime dependency.
-PKG_CONFIG_PATH="$LIBINT_INSTALL/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+# static libint/libderiv and has no C++ runtime dependency.  CMake installs
+# into lib64 on RHEL-family systems for non-/usr prefixes, so accept both.
+LIBINT_PKG_DIRS=""
+for libint_pkg_dir in "$LIBINT_INSTALL/lib/pkgconfig" "$LIBINT_INSTALL/lib64/pkgconfig"; do
+    [ -d "$libint_pkg_dir" ] || continue
+    LIBINT_PKG_DIRS="${LIBINT_PKG_DIRS}${LIBINT_PKG_DIRS:+:}$libint_pkg_dir"
+done
+[ -n "$LIBINT_PKG_DIRS" ] || die "the built libint installed no pkg-config directory under $LIBINT_INSTALL"
+PKG_CONFIG_PATH="$LIBINT_PKG_DIRS${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export PKG_CONFIG_PATH
 LIBINT_PC_VERSION=$(pkg-config --modversion libint 2>/dev/null || true)
 if [ -n "$LIBINT_PC_VERSION" ]; then
-    log "libint pkg-config reports $LIBINT_PC_VERSION from $LIBINT_INSTALL"
+    log "libint pkg-config reports $LIBINT_PC_VERSION from $LIBINT_PKG_DIRS"
 else
-    die "the built libint is not visible through pkg-config (expected $LIBINT_INSTALL/lib/pkgconfig/libint.pc)"
+    die "the built libint is not visible through pkg-config (looked in $LIBINT_PKG_DIRS)"
 fi
 
 # ---------------------------------------------------------------------------
