@@ -294,7 +294,10 @@ if [ "$OS_NAME" = Darwin ]; then
 else
     HDF5_OPTIONS="--enable-parallel --enable-shared --disable-static --disable-fortran --disable-cxx --disable-java --disable-tools --disable-tests --enable-hl"
 fi
-NETCDF_C_OPTIONS="--enable-parallel-tests --disable-dap --disable-byterange --disable-testsets --enable-shared --disable-static"
+# --disable-libxml2: NetCDF-C's configure otherwise requires xml2-config (the
+# libxml2 development package) even though DAP is disabled.  The bundled XML
+# parser is used instead, so the stack does not depend on a system libxml2.
+NETCDF_C_OPTIONS="--enable-parallel-tests --disable-dap --disable-byterange --disable-testsets --enable-shared --disable-static --disable-libxml2"
 NETCDF_FORTRAN_OPTIONS="--enable-parallel-tests --enable-shared --disable-static"
 
 # Stable identities, not component stamp hashes: the stamp files do not exist

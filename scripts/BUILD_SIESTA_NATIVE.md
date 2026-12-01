@@ -1,5 +1,11 @@
 # Native SIESTA-QCOMP/ASI build (Linux and macOS)
 
+> **Starting from a machine without MPI, BLAS/LAPACK/ScaLAPACK or FFTW?**  Use
+> [`BUILD_SIESTA_FROM_SCRATCH.md`](BUILD_SIESTA_FROM_SCRATCH.md): it walks
+> through building the toolchain with `build_siesta_toolchain.sh`, then SIESTA,
+> then the optional Python environment, without root.  This page documents the
+> SIESTA build itself.
+
 `scripts/build_siesta_native.sh` is the non-Docker alternative to
 `docker/siesta-asi/Dockerfile` and the build part of `tests/_siesta_docker.py`.
 It builds the `qcomp-5.4-asi` branch with the same options:
@@ -32,11 +38,64 @@ sudo apt install build-essential cmake ninja-build gfortran g++ pkg-config git \
   libfftw3-dev
 ```
 
+RHEL/Rocky/Alma 9:
+
+```sh
+sudo dnf groupinstall "Development Tools"
+sudo dnf install gcc-gfortran cmake ninja-build pkgconf-pkg-config git \
+  curl tar gzip zlib-devel autoconf automake libtool m4 bison flex perl
+sudo dnf install openmpi openmpi-devel openblas-devel scalapack-openmpi-devel fftw-devel
+```
+
+Without root, skip the MPI/math packages and build them under a user prefix
+with [`scripts/build_siesta_toolchain.sh`](build_siesta_toolchain.sh); see
+[Toolchain without root](#toolchain-without-root-linux) below.
+
 The parallel-stack build additionally needs `curl`, `tar` and `make` (present
 by default on macOS and in the Docker image) and network access on its first
 run.  A Python environment with `asi4py >= 1.4.10`, EmbASI, PySCF, ASE,
 mpi4py, h5py and pytest is still needed for the test; the project `.venv` is
 used when present.  The script only prints the environment and test command.
+
+### Toolchain without root (Linux)
+
+`scripts/build_siesta_toolchain.sh` builds the MPI and math libraries that a
+bare compute node usually lacks, entirely under a dedicated prefix, with no
+`sudo` and no package manager:
+
+- OpenMPI 4.1.6 (`mpicc`, `mpicxx`, `mpifort`, `mpirun`, with `mpi_f08`);
+- OpenBLAS 0.3.28 (shared BLAS + LAPACK);
+- ScaLAPACK 2.2.0 (shared, against that MPI and OpenBLAS);
+- FFTW 3.3.10 (double precision, shared, threads);
+- zlib 1.3.1, only when the host zlib is missing or not linkable.
+
+The C, C++ and Fortran compilers (GCC >= 9 with `gfortran`) and the base tools
+(`make`, CMake >= 3.20, `pkg-config`, `curl`, `tar`, `gzip`) are verified but
+not built.  Source tarballs are pinned with SHA-256 checksums and a stamp per
+component makes reruns cache hits.
+
+```sh
+scripts/build_siesta_toolchain.sh --check-only   # report host/component status
+scripts/build_siesta_toolchain.sh                # default: build/siesta-toolchain/install
+source build/siesta-toolchain/install/env.sh
+scripts/build_siesta_native.sh --parallel-netcdf
+```
+
+`--prefix`, `--work-dir`, `--jobs`, `--clean`/`--force`, `--cleanup` and
+`--no-probe` follow the parallel-NetCDF helper.  `--system-mpi`,
+`--system-blas`, `--system-scalapack` and `--system-fftw` skip the source
+build and verify the host installation instead.  The generated `<prefix>/env.sh`
+exports `PATH`, `LD_LIBRARY_PATH`, `CMAKE_PREFIX_PATH`, `PKG_CONFIG_PATH`,
+`MPICC`/`MPICXX`/`MPIFC`, `MPI_HOME`, `BLAS_LIBRARY`, `LAPACK_LIBRARY=NONE`
+and `SCALAPACK_LIBRARY`, so `build_siesta_native.sh` finds the stack without
+extra flags; it also sets `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1`.
+`--parallel-netcdf` then builds the cached HDF5/NetCDF stack with this MPI, or
+point `NC_CONFIG`/`NF_CONFIG` at an existing parallel NetCDF installation.
+
+The script is Linux-only.  On macOS use the Homebrew prerequisites above.
+The complete from-scratch sequence, including the toolchain, the SIESTA build,
+verification and the optional Python test environment, is in
+[`BUILD_SIESTA_FROM_SCRATCH.md`](BUILD_SIESTA_FROM_SCRATCH.md).
 
 The default CMake target also builds SIESTA's utilities (and `siesta`), matching
 the Docker harness and making `cmake --install` complete; this is the bulk of a

@@ -20,13 +20,15 @@ only needed to close the embedding loop.
 
 ## Installation
 
-The core package (numpy, scipy, PySCF, pydantic, pydantic-settings) covers the
-classical path only (`FCISolver`, integrals, FCIDUMP I/O). Everything else is an
-extra:
+The core package (Qiskit, numpy, scipy, PySCF, pydantic, pydantic-settings)
+covers the circuit API and the classical path (`FCISolver`, integrals, FCIDUMP
+I/O). Qiskit is a core dependency because the package's circuit modules import
+it unconditionally; the `quantum` extra adds the simulators and addons.
+Everything else is an extra:
 
 | Extra | Installs | Needed for |
 |---|---|---|
-| `quantum` | `qiskit`, `qiskit-aer`, `qiskit-addon-sqd`, `ffsim` | `SQDSolver`, Aer sampling |
+| `quantum` | `qiskit-aer`, `qiskit-addon-sqd`, `ffsim` | `SQDSolver`, Aer sampling |
 | `fermions` | `qiskit-fermions>=0.3.1,<0.4` | SqDRIFT circuits (any non-mock SQD run) |
 | `relabel` | `pyomo`, `highspy`, `ortools` | [mode relabeling](#mode-relabeling-optimize); makes `SQDSolver`'s default `optimize` probe resolve to `True` |
 | `sci-solvers` | `sci-solvers` + `torch-sci-solver[sqd]` from [IBM/sci-solvers](https://github.com/IBM/sci-solvers); pulls `torch`; Python ≥3.12 | `torch_sci` (default) and the other `--sci_solver` backends |
@@ -597,6 +599,21 @@ scripts/build_siesta_native.sh --parallel-netcdf
 
 The script builds a cached MPI HDF5/NetCDF-C/NetCDF-Fortran stack; alternatively,
 point `NC_CONFIG`/`NF_CONFIG`/`NETCDF_ROOT` at an existing parallel installation.
+
+On a Linux node without root, MPI or the math libraries, build the missing
+toolchain first (OpenMPI, OpenBLAS, ScaLAPACK, FFTW; see
+[`scripts/build_siesta_toolchain.sh`](scripts/build_siesta_toolchain.sh)):
+
+```bash
+scripts/build_siesta_toolchain.sh --check-only
+scripts/build_siesta_toolchain.sh
+source build/siesta-toolchain/install/env.sh
+scripts/build_siesta_native.sh --parallel-netcdf
+```
+
+The complete from-scratch walkthrough (host prerequisites, toolchain, SIESTA,
+verification and the optional Python test environment) is
+[`scripts/BUILD_SIESTA_FROM_SCRATCH.md`](scripts/BUILD_SIESTA_FROM_SCRATCH.md).
 
 ### Opt-in real tests
 

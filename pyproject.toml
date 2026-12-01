@@ -16,11 +16,14 @@ dependencies = [
     "pyscf>=2.3",
     "pydantic>=2",
     "pydantic-settings>=2",
-    "pillow>=13.0.0"
+    "pillow>=13.0.0",
+    # Qiskit is the integration target, not an optional backend: the
+    # package's circuit API imports it unconditionally.
+    "qiskit>=1.0"
 ]
 
 [project.optional-dependencies]
-quantum  = ["qiskit>=1.0", "qiskit-aer", "qiskit-addon-sqd", "ffsim"]
+quantum  = ["qiskit-aer", "qiskit-addon-sqd", "ffsim"]
 # Pinned: 0.2.0's evolution operator carries complex coefficients, which qiskit's
 # PauliEvolutionGate rejects ("Operator contains complex coefficients"), failing the
 # SqDRIFT circuit tests.  Unpin once the generator is updated for that change.

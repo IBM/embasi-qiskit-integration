@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -790,6 +790,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyscf" },
+    { name = "qiskit" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
@@ -803,7 +804,6 @@ all = [
     { name = "highspy" },
     { name = "ortools" },
     { name = "pyomo" },
-    { name = "qiskit" },
     { name = "qiskit-addon-sqd" },
     { name = "qiskit-aer" },
     { name = "qiskit-fermions" },
@@ -838,7 +838,6 @@ mpi = [
 ]
 quantum = [
     { name = "ffsim" },
-    { name = "qiskit" },
     { name = "qiskit-addon-sqd" },
     { name = "qiskit-aer" },
 ]
@@ -878,7 +877,7 @@ requires-dist = [
     { name = "pyscf", specifier = ">=2.3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7" },
     { name = "pytest-cov", marker = "extra == 'dev'" },
-    { name = "qiskit", marker = "extra == 'quantum'", specifier = ">=1.0" },
+    { name = "qiskit", specifier = ">=1.0" },
     { name = "qiskit-addon-sqd", marker = "extra == 'quantum'" },
     { name = "qiskit-aer", marker = "extra == 'quantum'" },
     { name = "qiskit-fermions", marker = "extra == 'fermions'", specifier = ">=0.3.1,<0.4.0" },

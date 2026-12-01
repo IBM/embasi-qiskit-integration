@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changed
+- Qiskit is now a core dependency (`qiskit>=1.0`), not part of the `quantum`
+  extra: the package's circuit modules import it unconditionally. The
+  `quantum` extra now contains only `qiskit-aer`, `qiskit-addon-sqd` and
+  `ffsim`.
 - `qiskit-fermions` moves from 0.1.x to `>=0.3.1,<0.4`. Since 0.2 the preset
   Jordan–Wigner `Evolution` synthesis no longer simplifies its image, so the SqDRIFT
   pass manager wraps it in `simplify(jordan_wigner)` (otherwise `method="exact"` fails
