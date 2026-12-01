@@ -82,6 +82,7 @@ Comput. 8, 2564 (2012), doi:10.1021/ct300544e.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -1035,7 +1036,16 @@ class EmbeddingWorkflow(BaseSettings):
         log("== Step 1: EmbASI low-level projection embedding ==")
         source = f"xyz={self.xyz}" if self.xyz is not None else f"s26[{self.s26_index}]"
         log(f"   geometry: {source}")
-        emb = self._build_adapter(parallel=size > 1)
+        # EmbASI's parallel=True path expects BLACS descriptors from the QM
+        # code.  The multi-rank ASI patch exports full dense matrices, so keep
+        # EmbASI's serial array communication (rank-0 broadcast) while SIESTA
+        # itself runs on the MPI ranks.
+        # TODO(asi-multirank-patch): drop this exception once EmbASI's SIESTA
+        # adapter consumes distributed matrices directly.
+        parallel_arrays = size > 1
+        if self.qm_code == "siesta" and os.environ.get("SIESTA_ASI_MULTIRANK") == "1":
+            parallel_arrays = False
+        emb = self._build_adapter(parallel=parallel_arrays)
         log(
             f"   {self.xc_hl}-in-{self.xc_ll} / {self.basis}, "
             f"active atoms {self.active_atoms}, projection=level-shift"
@@ -1060,7 +1070,7 @@ class EmbeddingWorkflow(BaseSettings):
                 geometry_file=geometry_file,
                 geometry_parameter=geometry_parameter,
             )
-            if self.output_path is not None:
+            if self.output_path is not None and rank == 0:
                 with self.output_path.open("a") as out:
                     out.write(f"{self.xyz}; {output.total}\n")
             return output
@@ -1087,7 +1097,7 @@ class EmbeddingWorkflow(BaseSettings):
             geometry_parameter=geometry_parameter,
         )
 
-        if self.output_path is not None:
+        if self.output_path is not None and rank == 0:
             with self.output_path.open("a") as out:
                 out.write(f"{self.xyz}; {output.total}\n")
 

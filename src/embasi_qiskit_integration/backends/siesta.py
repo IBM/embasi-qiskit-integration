@@ -814,11 +814,16 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
             "ASI interface aborts for any spin-polarized run (asi_libcalls.F90). "
             "Use --spin 0, or a spin-capable backend."
         )
-    if _mpi_size() > 1:
+    # TODO(asi-multirank-patch): remove this gate when stock SIESTA ASI gathers
+    # its distributed matrices itself; see scripts/patches/README.md.
+    if _mpi_size() > 1 and os.environ.get("SIESTA_ASI_MULTIRANK") != "1":
         raise NotImplementedError(
-            "SIESTA's ASI interface currently requires a single MPI rank (ASI_init "
-            "aborts when MPI_COMM_WORLD has more than one process). Run this "
-            "embedding without mpirun, or use a different --qm_code."
+            "SIESTA's stock ASI interface requires a single MPI rank (ASI_init "
+            "aborts when MPI_COMM_WORLD has more than one process). To run the "
+            "SIESTA layer over multiple ranks, build libsiesta with "
+            "scripts/patches/siesta-asi-multirank.patch and set "
+            "SIESTA_ASI_MULTIRANK=1; otherwise run without mpirun or use a "
+            "different --qm_code."
         )
     lib_path = require_asi_support()
     # TODO(embasi-siesta-shim): delete this import/install block (and the

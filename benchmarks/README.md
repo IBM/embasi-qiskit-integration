@@ -86,12 +86,41 @@ scripts/benchmarks/submit_butyronitrile_lsf.sh --backend siesta \
 ```
 
 The default is the AO-defined CAS(4,4) fixed-space comparison above (PySCF
-`def2-svp`, SIESTA `DZP`, `--max-cycles 1`).  Each array task requests one core,
-`-M 8G` and `-W 2:00` in the `normal` queue; override with `--queue`,
-`--walltime` and `--memory`.  No GPU resource is requested.  The post job waits
-on `ended(<array-id>)` for every requested backend, merges
+`def2-svp`, SIESTA `DZP`, `--max-cycles 1`).  Each array task requests `-M 8G`
+and `-W 2:00` in the `normal` queue; override with `--queue`, `--walltime` and
+`--memory`.  No GPU resource is requested.  The post job waits on
+`ended(<array-id>)` for every requested backend, merges
 `<run>/<backend>/parts/*/summary.csv` into `<run>/<backend>/summary.csv`, and
 runs `compare_structural_scan.py` into `<run>/compare/`.
+
+With the multi-rank patch (applied by the native build), run the SIESTA layer
+over N ranks with:
+
+```bash
+scripts/benchmarks/submit_butyronitrile_lsf.sh --backend both \
+    --ranks-per-geometry 2
+```
+
+Each SIESTA task then reserves `N+1` slots (the scan driver is serial and
+launches `mpirun -n N` per geometry) and sets `SIESTA_ASI_MULTIRANK=1`; PySCF
+tasks stay at one slot.  The native build always includes the multi-rank patch,
+so there is no separate serial build; `--ranks-per-geometry 1` just runs the
+same library at one rank.  A stock libsiesta built elsewhere without the patch
+refuses N > 1.  See [`scripts/patches/README.md`](../scripts/patches/README.md) for the
+patch and its removal condition.  Locally, the same launch is
+`run_structural_scan.py --backend siesta --mpi-ranks N`.
+
+**Multi-rank is validated and preferred for CPU scans.**  The LSF submitter
+defaults to `--ranks-per-geometry 2` (three slots per SIESTA task: one serial
+driver plus two MPI ranks).  On geometry 08 on the same node, the 2-rank run
+matched the 1-rank energy to 6.1e-9 Ha and ran in 1375 s vs 1737 s (1.26x).
+A 4-rank probe on `cccxc559` matched its same-node 1-rank run to 2.6e-8 Ha in
+860 s vs 1109 s (1.29x); scaling saturates, so two ranks are the efficient
+default and `--ranks-per-geometry 4` is optional.  Use
+`--ranks-per-geometry 1` for a stock libsiesta without the patch.  The earlier
+apparent stall was a QCOMP parallel-NetCDF metadata/cleanup bug fixed by the
+patch.  QCOMP's fitting/ERI arithmetic varies with CPU model (~mHa), so
+compare multi-rank runs against a same-node 1-rank control.
 
 Logs are written to `<run>/lsf/<jobid>_<index>.out|err` for geometry tasks and
 `<run>/lsf/<jobid>.out|err` for the post job; per-geometry outputs live under

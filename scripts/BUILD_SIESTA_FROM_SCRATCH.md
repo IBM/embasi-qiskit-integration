@@ -169,6 +169,25 @@ build/siesta-native/libint-install             libint, MAX_AM_ERI=5
 build/siesta-native/env.sh                     environment for the test
 ```
 
+The native build also **always** applies
+[`patches/siesta-asi-multirank.patch`](patches/README.md); there is no separate
+serial build.  The same library runs at one rank (no `mpirun`, or
+`mpirun -n 1`) or over N MPI ranks (`SIESTA_ASI_MULTIRANK=1` with
+`mpirun -n N`; the high-level FCI/Qiskit solve stays on rank 0 and is
+broadcast).  For the structural scan use `run_structural_scan.py --mpi-ranks N`,
+or the LSF submitter's `--ranks-per-geometry N`; a stock ASI library built
+elsewhere without the patch still refuses N > 1.  Multi-rank is validated and
+preferred for CPU scans: on
+butyronitrile geometry 08 on the same node, the patched 1-rank run reproduced
+the stock benchmark exactly and the 2-rank run matched it to 6.1e-9 Ha while
+running 1.26x faster (1375 s vs 1737 s); a 4-rank probe matched its same-node
+1-rank run to 2.6e-8 Ha at 1.29x (860 s vs 1109 s), so scaling saturates and
+two ranks remain the default.  The patch also fixes QCOMP's
+parallel-NetCDF metadata and `hfx_gtos` cleanup.  QCOMP's fitting/ERI
+arithmetic varies with CPU model (~mHa), so compare multi-rank runs against a
+same-node 1-rank control.  The patch's removal condition and checklist are in
+[`patches/README.md`](patches/README.md).
+
 ## 4. Verify the build
 
 ```sh
@@ -278,7 +297,11 @@ no root, no system MPI or math libraries) on 2026-12-01:
 - `build/siesta-native/build/Src/libsiesta.so` (23 MB) loads in-process with
   `dlopen(RTLD_NOW)` and exports `ASI_init`, `ASI_run`, `ASI_get_*`,
   `ASI_energy`, `ASI_finalize`; `ldd` resolves MPI, ScaLAPACK, OpenBLAS, FFTW,
-  NetCDF, HDF5 and `libgfortran` from the prefixes above.
+  NetCDF, HDF5 and `libgfortran` from the prefixes above;
+- the butyronitrile structural scan submitted as an LSF job array (18
+  geometries per backend, one CPU each, CPU-only queue) completed **18/18**
+  for both PySCF and SIESTA and produced the comparison CSV/JSON/figures
+  (`analysis/` is git-ignored).
 
 The real `tests/test_siesta_qcomp_real.py` run additionally needs the Python
 environment from section 5 (it is not installed by the two build scripts).

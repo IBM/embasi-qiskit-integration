@@ -27,6 +27,7 @@ MEMORY=8G
 POST_WALLTIME=0:30
 POST_MEMORY=4G
 BACKEND=both
+RANKS_PER_GEOMETRY=2
 SELECTOR=ao-avas
 CAS_NELEC=4
 CAS_NORB=4
@@ -48,6 +49,13 @@ CPU-only task per geometry, then a dependent merge/comparison job.
 
 Options:
   --backend both|siesta|pyscf  Backends to run (default: both).
+  --ranks-per-geometry N       SIESTA only: run each geometry's workflow over N
+                               MPI ranks (default 2; use 1 for a single-rank
+                               runtime or an external stock library).  Each
+                               SIESTA array task reserves N+1
+                               slots (the scan driver itself is serial); PySCF
+                               tasks stay at one slot.  Requires the patched
+                               multi-rank libsiesta.
   --run-dir DIR                Run directory (default:
                                analysis/butyronitrile-lsf-<UTC timestamp>).
   --queue NAME                 LSF queue (default: normal).
@@ -82,6 +90,8 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --backend)       [ $# -ge 2 ] || die "--backend needs a value"; BACKEND=$2; shift 2 ;;
         --backend=*)     BACKEND=${1#*=}; shift ;;
+        --ranks-per-geometry) [ $# -ge 2 ] || die "--ranks-per-geometry needs a number"; RANKS_PER_GEOMETRY=$2; shift 2 ;;
+        --ranks-per-geometry=*) RANKS_PER_GEOMETRY=${1#*=}; shift ;;
         --run-dir)       [ $# -ge 2 ] || die "--run-dir needs a directory"; RUN_DIR=$2; shift 2 ;;
         --run-dir=*)     RUN_DIR=${1#*=}; shift ;;
         --queue)         [ $# -ge 2 ] || die "--queue needs a name"; QUEUE=$2; shift 2 ;;
@@ -118,6 +128,12 @@ case "$BACKEND" in
     both|siesta|pyscf) ;;
     *) die "--backend must be both, siesta or pyscf (got '$BACKEND')" ;;
 esac
+case "$RANKS_PER_GEOMETRY" in
+    ''|*[!0-9]*|0) die "--ranks-per-geometry must be a positive integer" ;;
+esac
+if [ "$RANKS_PER_GEOMETRY" -gt 1 ] && [ "$BACKEND" = pyscf ]; then
+    die "--ranks-per-geometry is supported only for the SIESTA backend"
+fi
 case "$BACKEND" in
     both) BACKENDS=(siesta pyscf) ;;
     *)    BACKENDS=("$BACKEND") ;;
@@ -187,8 +203,9 @@ fi
 ARRAY_TEMPLATE=$(cat <<'TEMPLATE'
 #!/bin/bash
 #BSUB -q @QUEUE@
-#BSUB -n 1
+#BSUB -n @SLOTS@
 #BSUB -M @MEMORY@
+#BSUB -R "span[hosts=1]"
 #BSUB -W @WALLTIME@
 #BSUB -J "buty-@BACKEND@[1-@N@]"
 #BSUB -o @RUN_DIR@/lsf/%J_%I.out
@@ -220,12 +237,13 @@ export VIRTUAL_ENV="$REPO_ROOT/.venv"
 export PATH="$VIRTUAL_ENV/bin:$PATH"
 export OMP_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
+@MULTIRANK_EXPORT@
 
 echo "[$BACKEND/$STEM] start $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(hostname)"
 common=(--backend "$BACKEND" --data-dir "$DATA_DIR" --out-dir "$OUT"
         --geometries "$STEM" --selector "$SELECTOR"
         --cas-size "$CAS_NELEC" "$CAS_NORB" --n-frozen-occ "$N_FROZEN_OCC"
-        --solver fci --max-cycles 1)
+        --solver fci --max-cycles 1 --mpi-ranks @MPI_RANKS@)
 case "$BACKEND" in
     siesta)
         python "$REPO_ROOT/scripts/benchmarks/run_structural_scan.py" "${common[@]}" \
@@ -288,6 +306,15 @@ TEMPLATE
 render_template() {
     # render_template TEMPLATE DEST BACKEND
     local template=$1 dest=$2 backend=$3
+    local slots=1 mpi_ranks=1 multirank_export="# single-rank ASI"
+    if [ "$backend" = siesta ] && [ "$RANKS_PER_GEOMETRY" -gt 1 ]; then
+        slots=$((RANKS_PER_GEOMETRY + 1))
+        mpi_ranks=$RANKS_PER_GEOMETRY
+        multirank_export="export SIESTA_ASI_MULTIRANK=1"
+    fi
+    template=${template//@SLOTS@/$slots}
+    template=${template//@MPI_RANKS@/$mpi_ranks}
+    template=${template//@MULTIRANK_EXPORT@/$multirank_export}
     template=${template//@QUEUE@/$QUEUE}
     template=${template//@MEMORY@/$MEMORY}
     template=${template//@WALLTIME@/$WALLTIME}
@@ -364,9 +391,10 @@ Butyronitrile LSF run
   run directory : $RUN_DIR
   geometries    : $N ($(printf '%s ' "${GEOMETRIES[@]}"))
   backends      : ${BACKENDS[*]}
+  ranks/geom    : $RANKS_PER_GEOMETRY SIESTA (driver + N slots); 1 PySCF
   arrays        : ${JOB_IDS[*]}
   post job      : $POST_JOB (waits for: $DEP)
-  queue         : $QUEUE (CPU only, -n 1, -M $MEMORY, -W $WALLTIME)
+  queue         : $QUEUE (CPU only, -M $MEMORY, -W $WALLTIME)
 
 Monitor:
   bjobs -A | grep -E 'buty-'

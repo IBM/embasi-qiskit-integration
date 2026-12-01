@@ -16,6 +16,12 @@ BUILD_SHARED_LIBS=ON  MPI  ScaLAPACK  NetCDF  FFTW
 bundled External/libint with MAX_AM_ERI=5
 ```
 
+The build applies `scripts/patches/siesta-asi-embasi-fixes.patch` (FFT reinit)
+and `scripts/patches/siesta-asi-multirank.patch` (multi-rank ASI) idempotently;
+the SIESTA branch itself is never modified.  The multi-rank patch is **always**
+applied -- there is no separate serial build.  The same library runs at one
+rank (no `mpirun`, or `mpirun -n 1`) or over N ranks under `mpirun`.
+
 It produces `libsiesta.so` (Linux) or `libsiesta.dylib` (macOS) for EmbASI's
 in-process ASI driver.  SIESTA is **not** installed as a Python package and the
 script never runs pip.  The maintained FFT-reinit patch is applied
@@ -216,9 +222,47 @@ source build/siesta-native/env.sh
 ```
 
 The test is the same one the Docker harness runs
-(`SIESTA_QCOMP_REAL=1`, `ASI_LIB_PATH`, `SIESTA_PP_PATH`, one MPI rank,
-`OMP_NUM_THREADS=1`).  The ASI interface supports only one rank, unpolarized
+(`SIESTA_QCOMP_REAL=1`, `ASI_LIB_PATH`, `SIESTA_PP_PATH`, one MPI rank by
+default, `OMP_NUM_THREADS=1`).  The ASI interface supports unpolarized
 Gamma-point sampling and the WF-in-DFT/PBE path.
+
+## Multi-rank SIESTA (patched ASI)
+
+`build_siesta_native.sh` applies `scripts/patches/siesta-asi-multirank.patch`.
+With that build, the SIESTA layer may use N MPI ranks: the patch gathers the
+block-distributed sparse matrices at the five ASI call sites and scatters
+imports back.  QCOMP's `nao2gto` Gaussian fitting and ERI generation are
+already MPI-collective; the high-level FCI/Qiskit solve remains on rank 0 and
+is broadcast.
+
+```sh
+source build/siesta-native/env.sh
+export SIESTA_ASI_MULTIRANK=1
+mpirun -n 4 python scripts/embedding_workflow.py ...   # one geometry
+```
+
+For the structural scan, `run_structural_scan.py --mpi-ranks 2` launches each
+geometry's workflow under `mpirun` while the driver stays serial (reserve three
+slots per concurrent geometry); the LSF submitter defaults to
+`--ranks-per-geometry 2`.  The patch and its removal condition are documented in
+[`patches/README.md`](patches/README.md).
+
+**Multi-rank is validated and preferred for CPU scans.**  This is a runtime
+choice, not a build variant: the native build always includes the support, and
+`--ranks-per-geometry 1` simply runs the same library at one rank.  A stock
+libsiesta built elsewhere without the patch still refuses N > 1.  On
+butyronitrile geometry 08 on the same node (`cccxc520`), the 1-rank run
+reproduced the stock benchmark exactly (`E_emb = -35.13230218286546 Ha`,
+1737 s); the 2-rank
+run gave `-35.13230218892392 Ha` (6.1e-9 Ha difference) in 1375 s, a 1.26x
+speedup, with every diagnostic term agreeing to <=3e-8 Ha.  A 4-rank probe on
+a second node (`cccxc559`) matched its same-node 1-rank run to 2.6e-8 Ha and
+ran 860 s vs 1109 s (1.29x); scaling saturates, so two ranks remain the
+efficient default and four are optional.  The earlier apparent stall was a
+QCOMP parallel-NetCDF metadata bug (rank-local `maxnh` dimensions/counts and a
+per-rank `Ehfx` attribute) plus an unguarded `hfx_gtos` deallocation, both
+fixed in the patch.  QCOMP's fitting/ERI arithmetic varies with CPU model
+(~mHa), so compare against a **same-node** 1-rank control.
 
 ## Validation status
 
