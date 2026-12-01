@@ -59,6 +59,12 @@ missing.  It exits non-zero only when the host itself cannot run the build.
 scripts/build_siesta_toolchain.sh --jobs "$(nproc)"
 ```
 
+On an HPC cluster, add `--openblas-dynamic-arch` when the build host (usually a
+login node) has a different CPU model from the compute nodes.  OpenBLAS
+otherwise compiles kernels for the build host only and can fail with an illegal
+instruction on the compute nodes; `DYNAMIC_ARCH=1` selects the kernel at run
+time.  The other components are built with generic `-O2` code.
+
 A cold build downloads about 45 MB (checksums are pinned in the script),
 extracts the sources, and takes roughly 20-30 minutes on a 64-core node
 (OpenMPI is the longest step; small nodes take longer).  Everything is
@@ -189,9 +195,17 @@ uv venv --python 3.12 .venv
 source .venv/bin/activate
 
 uv pip install numpy scipy ase mpi4py scalapack4py pyscf h5py \
-  pydantic pydantic-settings pytest
+  pydantic pydantic-settings pytest matplotlib
 uv pip install --no-deps build/siesta-native/siesta-src/asi-tests/asi/pyasi
 uv pip install --no-deps "embasi @ git+https://github.com/tamm-cci/EmbASI.git@qm-code-adapter"
+```
+
+`matplotlib` is only needed by `compare_structural_scan.py` for the benchmark
+figures.  The benchmark scripts additionally need the project's
+quantum/fermions/relabel extras (Qiskit itself is a core dependency):
+
+```sh
+uv pip install ".[quantum,fermions,relabel]"
 ```
 
 Run the real test (about 5-12 minutes; QCOMP's Gaussian fitting dominates):
@@ -205,6 +219,10 @@ version), `ASI_LIB_PATH`, `SIESTA_PP_PATH`, and one MPI rank.  The ASI
 interface supports unpolarized Gamma-point sampling and the WF-in-DFT/PBE
 path.  Import PySCF before `libsiesta` (the test does) so h5py's HDF5 does not
 meet a conflicting HDF5 loaded through NetCDF.
+
+The butyronitrile structural scan can be submitted as an LSF job array with
+`scripts/benchmarks/submit_butyronitrile_lsf.sh`; see
+[`benchmarks/README.md`](../benchmarks/README.md#lsf-job-array).
 
 ## 6. Known build pitfalls (handled by the scripts)
 

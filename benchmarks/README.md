@@ -72,6 +72,44 @@ uv run python scripts/benchmarks/compare_structural_scan.py \
     --out-dir analysis/compare-pbe-hf
 ```
 
+## LSF job array
+
+`scripts/benchmarks/submit_butyronitrile_lsf.sh` submits the 18 geometries as an
+LSF array (one CPU-only task per geometry) plus a dependent job that merges the
+per-geometry summaries and, when both backends run, writes the comparison:
+
+```bash
+scripts/benchmarks/submit_butyronitrile_lsf.sh --dry-run        # write scripts, print bsub
+scripts/benchmarks/submit_butyronitrile_lsf.sh --backend both   # default CAS(4,4) protocol
+scripts/benchmarks/submit_butyronitrile_lsf.sh --backend siesta \
+    --geometry 08 --geometry 25
+```
+
+The default is the AO-defined CAS(4,4) fixed-space comparison above (PySCF
+`def2-svp`, SIESTA `DZP`, `--max-cycles 1`).  Each array task requests one core,
+`-M 8G` and `-W 2:00` in the `normal` queue; override with `--queue`,
+`--walltime` and `--memory`.  No GPU resource is requested.  The post job waits
+on `ended(<array-id>)` for every requested backend, merges
+`<run>/<backend>/parts/*/summary.csv` into `<run>/<backend>/summary.csv`, and
+runs `compare_structural_scan.py` into `<run>/compare/`.
+
+Logs are written to `<run>/lsf/<jobid>_<index>.out|err` for geometry tasks and
+`<run>/lsf/<jobid>.out|err` for the post job; per-geometry outputs live under
+`<run>/<backend>/parts/<stem>/`.  The merge step is also usable on its own:
+
+```bash
+python scripts/benchmarks/merge_structural_scan.py \
+  --parts-dir <run>/siesta/parts --out-dir <run>/siesta \
+  --expect 18 --allow-partial
+```
+
+The jobs source `build/siesta-toolchain/install/env.sh`,
+`build/siesta-native/env.sh` and `.venv/bin/activate`; build those first (see
+[`scripts/BUILD_SIESTA_FROM_SCRATCH.md`](../BUILD_SIESTA_FROM_SCRATCH.md)).  On
+a cluster whose compute nodes have a different CPU model from the build host,
+build the toolchain with `--openblas-dynamic-arch` so OpenBLAS dispatches its
+kernel at run time.  The comparison job needs `matplotlib` in the venv.
+
 To check active-space convergence, run the same scan with
 `--cas-size 6 6`, `--cas-size 8 8`, and `--cas-size 10 10` into separate
 directories, then combine them:
