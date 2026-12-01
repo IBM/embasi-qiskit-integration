@@ -32,7 +32,7 @@ fermions = ["qiskit-fermions>=0.3.1,<0.4.0"]
 # models (SIGSEGV / "malloc(): invalid next size", Linux x86_64). 1.13.1 solves the same
 # models, as does presolve=off. Lift once a HiGHS release solves them.
 # ortools: the CP-SAT relabel backend (relabel_solver="cpsat").
-relabel  = ["pyomo>=6.7", "highspy>=1.7,<1.14", "ortools>=9.15"]
+relabel  = ["pyomo>=6.7", "highspy>=1.16,<1.17", "ortools>=9.15"]
 hardware = ["qiskit-ibm-runtime", "samplomatic"]
 embed    = ["embasi @ git+https://github.com/tamm-cci/EmbASI.git@qm-code-adapter"]
 # SIESTA ASI flavour 3. This installs ONLY the ASI Python wrapper + h5py --
