@@ -2,5 +2,19 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "Never let Renovate rewrite an upper-bounded constraint. Renovate cannot drop a bound it finds, so with its default 'replace' strategy it would only shift the cap (e.g. highspy>=1.7,<1.14 -> >=1.16,<1.17), silently defeating the documented workaround pins in pyproject.toml. 'in-range-only' keeps the constraint untouched and still refreshes uv.lock within the declared range.",
+      "matchManagers": ["pep621"],
+      "matchCurrentValue": "/</",
+      "rangeStrategy": "in-range-only"
+    },
+    {
+      "description": "Never raise the Python runtime floor. The project supports Python 3.11 and Renovate must not propose requires-python >=3.12.",
+      "matchManagers": ["pep621"],
+      "matchDepTypes": ["requires-python"],
+      "enabled": false
+    }
   ]
 }
