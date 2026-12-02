@@ -19,6 +19,10 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 
 MAINTAINED_PATCH="$REPO_ROOT/scripts/patches/siesta-asi-embasi-fixes.patch"
+# TODO(asi-multirank-patch): drop this patch (and the SIESTA_ASI_MULTIRANK gate
+# in the Python adapter) when upstream SIESTA's ASI interface gathers its
+# block-distributed matrices itself; see scripts/patches/README.md.
+MULTIRANK_PATCH="$REPO_ROOT/scripts/patches/siesta-asi-multirank.patch"
 PARALLEL_NETCDF_HELPER="$SCRIPT_DIR/build_parallel_netcdf.sh"
 
 DEFAULT_REMOTE="git@gitlab.com:qcomp4dft/dft/siesta.git"
@@ -722,9 +726,11 @@ apply_patch() {
 }
 
 apply_patch "$MAINTAINED_PATCH" "maintained ASI FFT reinit fix"
+apply_patch "$MULTIRANK_PATCH" "ASI multi-rank matrix bridge"
 
 SOURCE_DIFF_HASH=$(git -C "$SRC" diff HEAD -- Src | hash_stdin)
 MAIN_PATCH_HASH=$(hash_file "$MAINTAINED_PATCH")
+MULTIRANK_PATCH_HASH=$(hash_file "$MULTIRANK_PATCH")
 
 # ---------------------------------------------------------------------------
 # Clean / build directories
@@ -825,6 +831,7 @@ branch=$BRANCH
 source_commit=$SRC_COMMIT
 source_diff_sha256=$SOURCE_DIFF_HASH
 maintained_patch_sha256=$MAIN_PATCH_HASH
+multirank_patch_sha256=$MULTIRANK_PATCH_HASH
 libint_commit=$LIBINT_COMMIT
 libint_install=$LIBINT_INSTALL
 install_prefix=$INSTALL_PREFIX

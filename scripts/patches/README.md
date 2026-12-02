@@ -63,5 +63,136 @@ stack; the parallel stack is built with two-level namespaces on macOS, and the
 ERI provider also falls back to a clean subprocess read if h5py cannot read the
 file.
 
-TODO(siesta-asi-embasi-fixes): delete this directory once the reinit fix and
-build notes are upstreamed.
+## Multi-rank ASI bridge (`siesta-asi-multirank.patch`)
+
+A stock SIESTA ASI interface accepts exactly one MPI rank: `ASI_init` aborts if
+the communicator has more than one process (`Src/asi_interface/asi_libcalls.F90`),
+and `siesta_forces` refuses block-distributed orbital rows (`no_l /= no_u`).
+The callbacks in `Src/asi_interface/asi_callbacks.F90` expand the local CSR
+rows into a dense matrix, so a multi-rank SCF would otherwise hand ASI partial
+matrices.
+
+`siesta-asi-multirank.patch` keeps the SIESTA branch untouched and is applied
+idempotently by `scripts/build_siesta_native.sh`.  It:
+
+- accepts any communicator congruent to `MPI_COMM_WORLD`;
+- drops the `no_l == no_u` requirement;
+- adds dense `invoke_*_dense_real` callback entry points;
+- at the five ASI call sites in `Src/siesta_forces.F90`, gathers the
+  block-distributed rows into a full dense matrix with `MPI_Allreduce` (using
+  `block_dist` and `index_local_to_global`), broadcasts imported matrices from
+  rank 0, and scatters them back into the local rows.  The Hamiltonian's
+  Rydberg→Hartree 0.5 factor and the modify-H 2.0 factor are applied at the
+  gather/scatter boundary, matching the serial sparse callbacks;
+- redirects SIESTA's ASI log to rank 0 only.
+
+QCOMP's `nao2gto` Gaussian fitting and ERI generation are already
+MPI-collective (`Src/nao2gto/nao2gto_parallel.F90`), so the expensive part uses
+all ranks.  The high-level FCI/Qiskit solve remains on rank 0 and is broadcast
+through `ipc.rank0_solve`.
+
+The patch also fixes two QCOMP multi-rank defects that only appear with more
+than one rank:
+
+- **Rank-local NetCDF metadata.**  `qcomp_eris` defined `n_sparse`, `listh` and
+  `hfx_matrix` from the local `hfx_sysdata%maxnh` (e.g. 51 vs 49 rows on two
+  ranks) while writing the global `maxnhg` arrays, used the local `numh` array
+  as the `numh`/`listhptr` write counts, and set the `hfx_matrix` `energy`
+  attribute from each rank's slightly different `Ehfx`.  With 2 ranks the HDF5
+  `enddef` flush/truncate took different paths: rank 0 blocked in
+  `H5FD__mpio_truncate`'s `MPI_Barrier` while rank 1 was already in the
+  collective `H5Dwrite`.  That collective mismatch was the apparent "QCOMP
+  stall" (not a scaling limit).  The patch uses the global `maxnhg`/`nuotot`
+  sizes and counts and broadcasts `Ehfx` from rank 0 before writing metadata.
+- **Unconditional `hfx_gtos` deallocation.**  `siesta_end` deallocated
+  `hfx_gtos` on every rank; rank 1 may never have allocated it (short basis
+  probe/early exit), aborting clean-up with `Attempt to DEALLOCATE unallocated
+  'hfx_gtos'`.  The deallocation is now guarded with `allocated()`.
+
+**CPU-model dependence.**  QCOMP's Gaussian fitting/ERI arithmetic varies with
+the CPU model (OpenBLAS kernel selection and the fitting tolerance): the same
+1-rank input on `cccxc434` and on the benchmark node differs by ~3.8 mHa in the
+high-level energy, while the sparsity, `hfx_matrix`, `d2s_indx` and stored
+quartet count (12,036,771) agree; only the ERI array contents/order hash
+differs.  Validate multi-rank accuracy against a **same-node** 1-rank control,
+not an absolute total from another CPU model.
+
+The workflow keeps EmbASI in its **serial array-communication mode**
+(`parallel=False`) when `SIESTA_ASI_MULTIRANK=1`: EmbASI's `parallel=True`
+path expects BLACS descriptors from the QM code, while this patch supplies full
+dense matrices and rank-0 broadcast (`embedding.py` selects the mode
+automatically).  Do not enable EmbASI's NPScal path together with the dense
+bridge.
+
+Run one geometry under `mpirun -n N` with `SIESTA_ASI_MULTIRANK=1` (the Python
+adapter otherwise refuses >1 rank).  In the scan driver, `--mpi-ranks N` runs
+the workflow under `mpirun` while the driver itself stays serial; the LSF
+submitter's `--ranks-per-geometry N` reserves N+1 slots per SIESTA task for
+that reason.  A libsiesta built without this patch still aborts/refuses
+multi-rank runs.  The Docker harness applies only the FFT patch and remains
+single-rank.
+
+The patch is always applied by the native build; there is no separate serial
+build.  The same library runs at one rank (no `mpirun`, or `mpirun -n 1`) or
+over N ranks under `mpirun`.  Multi-rank is validated and preferred for CPU
+scans: on butyronitrile geometry 08 on the same node
+(`cccxc520`), the patched 1-rank run reproduced the stock benchmark exactly
+(`E_emb = -35.13230218286546 Ha`, 1737 s) and the 2-rank run matched it to
+6.1e-9 Ha in 1375 s (1.26x), with every diagnostic term within 3e-8 Ha.  The
+patch also fixed the QCOMP parallel-NetCDF metadata and `hfx_gtos` cleanup
+defects described above; a stock libsiesta without it still refuses multi-rank
+runs.  The LSF submitter defaults to two ranks; use one rank for a stock
+library.  QCOMP's fitting/ERI arithmetic varies with CPU model (~mHa), so
+validate against a same-node 1-rank control.
+
+Removal condition: delete this patch when upstream SIESTA's ASI interface
+gathers its block-distributed matrices internally and removes the one-rank
+guards (track `asi_libcalls.F90` and the `no_l` check in `siesta_forces.F90`),
+and when upstream QCOMP writes global NetCDF metadata and guards the
+`hfx_gtos` clean-up, or when EmbASI's SIESTA adapter is replaced by a backend
+that consumes distributed matrices directly.  Removal checklist (grep
+`TODO(asi-multirank-patch)`):
+
+- delete `siesta-asi-multirank.patch` (including the `qcomp_eris.F90` NetCDF
+  metadata and `siesta_end.F` `hfx_gtos` hunks) and its application in
+  `build_siesta_native.sh` (`MULTIRANK_PATCH`, `MULTIRANK_PATCH_HASH`,
+  `multirank_patch_sha256`);
+- remove the `SIESTA_ASI_MULTIRANK` gate from
+  `src/embasi_qiskit_integration/backends/siesta.py`; the
+  `--mpi-ranks`/`--ranks-per-geometry` plumbing can then become unconditional
+  (or be dropped if upstream ASI no longer needs an explicit launch);
+- remove the `parallel_arrays = False` exception in
+  `src/embasi_qiskit_integration/embedding.py` once EmbASI's SIESTA adapter
+  consumes distributed matrices directly;
+- remove the multi-rank caveats from the README and benchmark docs;
+- keep the `output_path` rank-0 guard in `embedding.py`: that is a general MPI
+  correctness fix, not part of this patch.
+
+### Validation
+
+Butyronitrile geometry 08, benchmark AO-avas CAS(4,4) DZP protocol, both cases
+on the same node (`cccxc520`):
+
+- patched 1-rank: `E_emb = -35.13230218286546 Ha`, 1737 s -- exactly the stock
+  benchmark (`E_emb`, `E_low_total`, `E_low_A`, `E_high_A`, `correction`,
+  `projector_leak`, `rdm1_trace` all identical);
+- patched 2-rank (`mpirun -n 2`, `SIESTA_ASI_MULTIRANK=1`, EmbASI
+  `parallel=False`): `E_emb = -35.13230218892392 Ha` (6.1e-9 Ha difference),
+  **1375 s, 1.26x faster**; all diagnostic terms agree to <=3e-8 Ha;
+- patched 4-rank probe on a second node (`cccxc559`), against its own same-node
+  1-rank control: `E_emb = -35.132302157114 Ha` (2.6e-8 Ha difference, terms
+  <=3.9e-8) in **860 s vs 1109 s (1.29x)**.  Scaling saturates (2-rank 1.26x,
+  4-rank 1.29x): two ranks are the efficient default, four shave a little wall
+  time for twice the cores;
+- the earlier 2-rank failures were the QCOMP NetCDF metadata mismatch (rank 0
+  in `H5FD__mpio_truncate`'s barrier, rank 1 in the collective `H5Dwrite`) and
+  the unguarded `hfx_gtos` deallocation; both are fixed by this patch;
+- a 1-rank run on `cccxc434` with the same input differs by ~3.8 mHa in
+  `E_high_A` from `cccxc520` (node/CPU-dependent QCOMP fit/ERI arithmetic), so
+  multi-rank accuracy is judged against a same-node 1-rank control.
+
+The LSF logs are kept under `analysis/multirank-test/` (git-ignored).
+
+`TODO(siesta-asi-embasi-fixes)`: delete this directory's FFT patch and build
+notes once the reinit fix is upstreamed; `TODO(asi-multirank-patch)`: delete the
+multi-rank patch and its gates once upstream ASI supports distributed matrices.

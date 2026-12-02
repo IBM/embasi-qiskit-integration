@@ -212,6 +212,9 @@ def _build_command(
         cmd += ["--qm_code", "pyscf", "--basis", args.basis]
     if args.dump_active_mos:
         cmd += ["--dump_active_mos", str(energy_path.parent / "active_mos.npz")]
+    if args.backend == "siesta" and args.mpi_ranks > 1:
+        launcher = os.environ.get("MPI_LAUNCHER", "mpirun")
+        cmd = [launcher, "-n", str(args.mpi_ranks), *cmd]
     return cmd
 
 
@@ -448,6 +451,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--continue-on-error", action="store_true")
+    parser.add_argument(
+        "--mpi-ranks",
+        type=int,
+        default=1,
+        help="SIESTA only: run each geometry's workflow under `mpirun -n N`.  "
+        "The scan driver itself stays serial, so reserve N+1 slots per "
+        "concurrent geometry.  The native build always includes the "
+        "multi-rank patch; with N=1 the same library runs serially.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
 
@@ -503,6 +515,10 @@ def _run_one(
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.mpi_ranks < 1:
+        raise SystemExit("--mpi-ranks must be positive")
+    if args.mpi_ranks > 1 and args.backend != "siesta":
+        raise SystemExit("--mpi-ranks is supported only for --backend siesta")
     if args.wf_in_dft_energy == "reference" and args.selector == "ao-avas":
         raise SystemExit(
             "--wf-in-dft-energy reference builds its own canonical concentric active "
@@ -531,6 +547,8 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"--env expects KEY=VALUE, got {item!r}")
         key, value = item.split("=", 1)
         env[key] = value
+    if args.backend == "siesta" and args.mpi_ranks > 1:
+        env["SIESTA_ASI_MULTIRANK"] = "1"
 
     if args.backend == "siesta":
         missing = [key for key in ("ASI_LIB_PATH", "SIESTA_PP_PATH") if not env.get(key)]
@@ -559,6 +577,7 @@ def main(argv: list[str] | None = None) -> int:
         "avas_max_size": (None if args.avas_max_size is None else list(args.avas_max_size)),
         "n_frozen_occ": args.n_frozen_occ,
         "cas_size": cas_size,
+        "mpi_ranks": args.mpi_ranks,
     }
     rows = _load_summary_rows(out_dir)
     pending: list[tuple[Path, Path, Path, Path, Path, list[str]]] = []

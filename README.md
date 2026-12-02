@@ -495,10 +495,21 @@ environment, the high level is a wavefunction calculation (`--xc_hl HF`; the
 correlated solve is SQD or FCI), and the two-electron integrals come from
 SIESTA-QCOMP. EmbASI drives SIESTA in-process through ASI flavour 3.
 
-The ASI interface requires a **neutral, unpolarized Gamma-point calculation on a
-single MPI rank**. The backend refuses charged systems, a non-HF `--xc_hl`,
+The ASI interface requires a **neutral, unpolarized Gamma-point calculation**.
+A stock ASI library accepts a single MPI rank; the native build **always**
+applies [`scripts/patches/siesta-asi-multirank.patch`](scripts/patches/README.md),
+so there is **no separate serial build**: the same library runs at one rank
+(no `mpirun`, or `mpirun -n 1`) or over N ranks (`SIESTA_ASI_MULTIRANK=1` plus
+`mpirun -n N`; the high-level FCI/Qiskit solve stays on rank 0 and is
+broadcast). Multi-rank is validated and preferred for
+CPU scans: on the same node, two ranks match the one-rank energy to 6.1e-9 Ha
+and run 1.26x faster (a 4-rank probe matches to 2.6e-8 Ha at 1.29x, so scaling
+saturates); the LSF route defaults to two ranks. QCOMP fitting/ERI
+arithmetic varies with CPU model (~mHa), so validate against a same-node
+one-rank control. The backend refuses charged systems, a non-HF `--xc_hl`,
 `--spin`/`--unrestricted`, `--relax_hf` (SIESTA has no pure-HF functional), a
-multi-rank run, and a non-default Gaussian `--basis` (use `--siesta_basis`).
+multi-rank run against a stock library, and a non-default Gaussian `--basis`
+(use `--siesta_basis`).
 
 **SIESTA is not a Python dependency.** The `siesta` extra installs only the ASI
 wrapper (`asi4py` 1.4.10 from ASI main; PyPI's 1.4.9 maps flavours 0-2 only) and

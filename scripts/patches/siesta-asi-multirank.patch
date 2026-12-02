@@ -1,0 +1,517 @@
+diff --git a/Src/asi_interface/asi_callbacks.F90 b/Src/asi_interface/asi_callbacks.F90
+index 3ac086274..ff95e69f1 100644
+--- a/Src/asi_interface/asi_callbacks.F90
++++ b/Src/asi_interface/asi_callbacks.F90
+@@ -68,6 +68,17 @@ module asi_callbacks
+     procedure :: invoke_dm_init_cmplx => Siesta_invoke_dm_init_cmplx
+     generic :: invoke_dm_init => invoke_dm_init_real, invoke_dm_init_cmplx
+ 
++    ! Dense-matrix invocation for the multi-rank bridge.  The call sites gather
++    ! the distributed sparse rows into these buffers (and scatter imports back)
++    ! before calling these routines, so the C callbacks always see a full matrix.
++    procedure :: invoke_dm_dense_real => Siesta_invoke_dm_dense_real
++    procedure :: invoke_overlap_dense_real => Siesta_invoke_overlap_dense_real
++    procedure :: invoke_hamiltonian_dense_real => &
++      Siesta_invoke_hamiltonian_dense_real
++    procedure :: invoke_dm_init_dense_real => Siesta_invoke_dm_init_dense_real
++    procedure :: invoke_modify_hamiltonian_dense_real => &
++      Siesta_invoke_modify_hamiltonian_dense_real
++
+   end type Siesta_TAPI_ASI_Callbacks
+ 
+   ! Module-level concrete instance imported by asi_c_bindings
+@@ -1110,5 +1121,136 @@ contains
+ 
+   end subroutine Siesta_invoke_dm_init_cmplx
+ 
++  !> Export a full dense density matrix through the registered callback.
++  !>
++  !> Used by the multi-rank bridge: the caller has already gathered the
++  !> distributed sparse rows into `dm_dense`, so no sparse conversion happens
++  !> here.
++  subroutine Siesta_invoke_dm_dense_real(this, iK, iS, no_u, dm_dense)
++
++    class(Siesta_TAPI_ASI_Callbacks) :: this
++    integer(c_int), intent(in) :: iK, iS
++    integer, intent(in) :: no_u
++    real(c_double), intent(in), target, contiguous :: dm_dense(:,:)
++
++    type(ASI_matrix_descr_t) :: matrix_descr
++
++    if (.not. associated(this%dm_callback)) return
++    if (size(dm_dense, 1) /= no_u .or. size(dm_dense, 2) /= no_u) &
++      error stop "ASI dense density matrix has the wrong shape"
++
++    matrix_descr%matrix_type = ASI_MATRIX_TYPE_HERMSYM
++    matrix_descr%storage_type = ASI_STORAGE_TYPE_DENSE_FULL
++    call this%dmhs_callback_invoke( &
++      this%dm_aux_ptr, this%dm_callback, iK, iS, dm_dense, matrix_descr)
++
++  end subroutine Siesta_invoke_dm_dense_real
++
++  !> Export a full dense overlap matrix through the registered callback.
++  subroutine Siesta_invoke_overlap_dense_real(this, iK, iS, no_u, overlap_dense)
++
++    class(Siesta_TAPI_ASI_Callbacks) :: this
++    integer(c_int), intent(in) :: iK, iS
++    integer, intent(in) :: no_u
++    real(c_double), intent(in), target, contiguous :: overlap_dense(:,:)
++
++    type(ASI_matrix_descr_t) :: matrix_descr
++
++    if (.not. associated(this%overlap_callback)) return
++    if (size(overlap_dense, 1) /= no_u .or. size(overlap_dense, 2) /= no_u) &
++      error stop "ASI dense overlap matrix has the wrong shape"
++
++    matrix_descr%matrix_type = ASI_MATRIX_TYPE_HERMSYM
++    matrix_descr%storage_type = ASI_STORAGE_TYPE_DENSE_FULL
++    call this%dmhs_callback_invoke( &
++      this%overlap_aux_ptr, this%overlap_callback, iK, iS, &
++      overlap_dense, matrix_descr)
++
++  end subroutine Siesta_invoke_overlap_dense_real
++
++  !> Export a full dense Hamiltonian (already converted to Hartree) to ASI.
++  subroutine Siesta_invoke_hamiltonian_dense_real(this, iK, iS, no_u, ham_dense)
++
++    class(Siesta_TAPI_ASI_Callbacks) :: this
++    integer(c_int), intent(in) :: iK, iS
++    integer, intent(in) :: no_u
++    real(c_double), intent(in), target, contiguous :: ham_dense(:,:)
++
++    type(ASI_matrix_descr_t) :: matrix_descr
++
++    if (.not. associated(this%hamiltonian_callback)) return
++    if (size(ham_dense, 1) /= no_u .or. size(ham_dense, 2) /= no_u) &
++      error stop "ASI dense Hamiltonian has the wrong shape"
++
++    matrix_descr%matrix_type = ASI_MATRIX_TYPE_HERMSYM
++    matrix_descr%storage_type = ASI_STORAGE_TYPE_DENSE_FULL
++    call this%dmhs_callback_invoke( &
++      this%hamiltonian_aux_ptr, this%hamiltonian_callback, iK, iS, &
++      ham_dense, matrix_descr)
++
++  end subroutine Siesta_invoke_hamiltonian_dense_real
++
++  !> Import a full dense density matrix from the registered callback.
++  !>
++  !> The callback fills `dm_dense`; the caller broadcasts rank 0's buffer and
++  !> scatters it into the distributed sparse density when `imported` is true.
++  subroutine Siesta_invoke_dm_init_dense_real(this, iK, iS, no_u, dm_dense, imported)
++
++    class(Siesta_TAPI_ASI_Callbacks) :: this
++    integer(c_int), intent(in) :: iK, iS
++    integer, intent(in) :: no_u
++    real(c_double), intent(inout), target, contiguous :: dm_dense(:,:)
++    logical, optional, intent(out) :: imported
++
++    type(ASI_matrix_descr_t) :: matrix_descr
++    integer(c_int) :: matrix_changed
++
++    if (present(imported)) imported = .false.
++    if (.not. associated(this%dm_init_callback)) return
++    if (size(dm_dense, 1) /= no_u .or. size(dm_dense, 2) /= no_u) &
++      error stop "ASI dense initial density has the wrong shape"
++
++    matrix_descr%matrix_type = ASI_MATRIX_TYPE_HERMSYM
++    matrix_descr%storage_type = ASI_STORAGE_TYPE_DENSE_FULL
++    call this%set_dmhs_callback_invoke( &
++      this%dm_init_aux_ptr, this%dm_init_callback, iK, iS, dm_dense, &
++      matrix_descr, changed=matrix_changed)
++    if (matrix_changed /= 0_c_int .and. present(imported)) imported = .true.
++
++  end subroutine Siesta_invoke_dm_init_dense_real
++
++  !> Apply the registered Hamiltonian correction to a full dense Hamiltonian.
++  !>
++  !> `ham_dense` is in Hartree.  The callback's correction is added directly
++  !> (the sparse path's factor of two is absorbed by the 0.5 Ry->Ha conversion
++  !> at the gather/scatter site).
++  subroutine Siesta_invoke_modify_hamiltonian_dense_real(this, iK, iS, no_u, &
++    ham_dense)
++
++    class(Siesta_TAPI_ASI_Callbacks) :: this
++    integer(c_int), intent(in) :: iK, iS
++    integer, intent(in) :: no_u
++    real(c_double), intent(inout), target, contiguous :: ham_dense(:,:)
++
++    type(ASI_matrix_descr_t) :: matrix_descr
++    real(c_double), allocatable, target :: add_ham_dense(:,:)
++    integer(c_int) :: matrix_changed
++
++    if (.not. associated(this%modify_hamiltonian_callback)) return
++    if (size(ham_dense, 1) /= no_u .or. size(ham_dense, 2) /= no_u) &
++      error stop "ASI dense Hamiltonian correction has the wrong shape"
++
++    allocate(add_ham_dense(no_u, no_u))
++    add_ham_dense = 0.0_c_double
++    matrix_descr%matrix_type = ASI_MATRIX_TYPE_HERMSYM
++    matrix_descr%storage_type = ASI_STORAGE_TYPE_DENSE_FULL
++    call this%set_dmhs_callback_invoke( &
++      this%modify_hamiltonian_aux_ptr, this%modify_hamiltonian_callback, &
++      iK, iS, add_ham_dense, matrix_descr, changed=matrix_changed)
++    if (matrix_changed /= 0_c_int) ham_dense = ham_dense + add_ham_dense
++    deallocate(add_ham_dense)
++
++  end subroutine Siesta_invoke_modify_hamiltonian_dense_real
++
+ end module asi_callbacks
+ 
+diff --git a/Src/asi_interface/asi_libcalls.F90 b/Src/asi_interface/asi_libcalls.F90
+index 0e173593b..90b4aac2b 100644
+--- a/Src/asi_interface/asi_libcalls.F90
++++ b/Src/asi_interface/asi_libcalls.F90
+@@ -13,9 +13,11 @@ contains
+ 
+   !> Initialize a SIESTA instance for ASI.
+   !>
+-  !> Requires a single MPI rank, unpolarized Gamma-point sampling, and a direct
+-  !> diagonalization run with density or Hamiltonian mixing. Only one ASI
+-  !> instance can be active at a time.
++  !> Requires a communicator congruent to MPI_COMM_WORLD, unpolarized
++  !> Gamma-point sampling, and a direct diagonalization run with density or
++  !> Hamiltonian mixing.  More than one rank is allowed: the ASI call sites
++  !> gather the distributed sparse matrices before invoking the C callbacks.
++  !> Only one ASI instance can be active at a time.
+   !>
+   !> **Args**
+   !>
+@@ -48,7 +50,7 @@ contains
+ 
+     ! Local variables
+     logical :: mpi_ready
+-    integer :: ierr, nprocs
++    integer :: ierr, nprocs, comm_compare
+ 
+     ! -------------------------------------------------------------------------
+ 
+@@ -59,11 +61,15 @@ contains
+     ! Already a Fortran handle (mpi4py.py2f()).
+     call siesta_asi_set_mpi(mpiComm)
+     call MPI_Comm_Size(asi_global_state%mpi_comm, nprocs, ierr)
+-    if (ierr /= MPI_SUCCESS .or. nprocs /= 1) &
+-      error stop "ASI currently requires one MPI rank"
+-    call MPI_Comm_Size(MPI_COMM_WORLD, nprocs, ierr)
+-    if (nprocs /= 1) &
+-      error stop "ASI currently requires a single-process MPI world"
++    if (ierr /= MPI_SUCCESS .or. nprocs < 1) &
++      error stop "ASI received an invalid MPI communicator"
++    ! SIESTA's QCOMP code uses MPI_COMM_WORLD directly, so a sub-communicator
++    ! would make the SCF and the ERI generation disagree on the rank set.
++    call MPI_Comm_Compare(asi_global_state%mpi_comm, MPI_COMM_WORLD, &
++      comm_compare, ierr)
++    if (ierr /= MPI_SUCCESS .or. &
++        (comm_compare /= MPI_IDENT .and. comm_compare /= MPI_CONGRUENT)) &
++      error stop "ASI requires a communicator congruent to MPI_COMM_WORLD"
+     asi_global_state%previous_comm = siesta_world
+     asi_global_state%previous_dft_comm = siesta_dft
+     siesta_world = asi_global_state%mpi_comm
+diff --git a/Src/asi_interface/siesta_asi_utils.F90 b/Src/asi_interface/siesta_asi_utils.F90
+index 21bc9c9dd..c5b889b26 100644
+--- a/Src/asi_interface/siesta_asi_utils.F90
++++ b/Src/asi_interface/siesta_asi_utils.F90
+@@ -80,12 +80,21 @@ contains
+   subroutine siesta_asi_redirect_output(filename)
+ 
+     use iso_fortran_env, only: output_unit
++    use siesta_asi_data, only: asi_global_state
++    USE_MPI
+ 
+     ! Arguments
+     character(len=*), intent(in) :: filename
+ 
++    ! Local variables
++    integer :: myrank, ierr
++
+     ! -------------------------------------------------------------------------
+ 
++    ! Only rank 0 writes the ASI log; the other ranks keep their stdout so the
++    ! launcher captures it and concurrent ranks do not truncate the same file.
++    call MPI_Comm_Rank(asi_global_state%mpi_comm, myrank, ierr)
++    if (ierr == MPI_SUCCESS .and. myrank /= 0) return
+     if (saved_stdout >= 0) error stop "ASI output is already redirected"
+     flush(output_unit)
+     saved_stdout = siesta_asi_stdout_redirect(trim(filename)//c_null_char)
+diff --git a/Src/qcomp/qcomp_eris.F90 b/Src/qcomp/qcomp_eris.F90
+index 9c0fe2bdf..3d924c6bd 100644
+--- a/Src/qcomp/qcomp_eris.F90
++++ b/Src/qcomp/qcomp_eris.F90
+@@ -174,6 +174,7 @@ contains
+     integer :: iio       ! Local index of the orbital within the node
+     integer :: MPIerror  ! Type of error in the MPI subroutines
+     integer :: maxnhg    ! Number of total non-zero elements (sum of numh array)
++    integer :: maxnh_file ! Global nonzero count used for the NetCDF dimensions
+     integer :: maxndg    ! Same as maxnhg, but for the density matrix
+                          !    instead of the Hamiltonian
+     integer :: indg
+@@ -277,6 +278,13 @@ contains
+ !   Globalise listh
+     maxnhg = listhptrg(hfx_sysdata%nuotot) + numhg(hfx_sysdata%nuotot)
+     maxndg = listdptrg(hfx_sysdata%nuotot) + numdg(hfx_sysdata%nuotot)
++#ifdef MPI
++    ! All ranks must define the same NetCDF dimensions; the local maxnh
++    ! differs from the global nonzero count when rows are distributed.
++    maxnh_file = maxnhg
++#else
++    maxnh_file = hfx_sysdata%maxnh
++#endif
+     call re_alloc(listhg, 1, maxnhg, name='listhg', routine='qcomp_setup_hfx')
+     call re_alloc(listdg, 1, maxndg, name='listdg', routine='qcomp_setup_hfx')
+ 
+@@ -462,6 +470,11 @@ contains
+       enddo
+     enddo
+ 
++#ifdef MPI
++    ! The hfx_matrix 'energy' attribute is NetCDF metadata: every rank must
++    ! write the same value or the parallel HDF5 metadata diverges.
++    call MPI_Bcast(Ehfx, 1, MPI_double_precision, 0, MPI_Comm_World, ierr)
++#endif
+     if ( Node .eq. 0 ) then
+       write(6,'(a,1x,f18.6,1x,"eV")') 'qcomp_setup_hfx: HFX energy:', Ehfx/eV
+     endif
+@@ -502,7 +515,7 @@ contains
+       dimid_nuotot), "def n_aos" )
+     call check_nc( nf90_def_dim(ncid, "n_mos", hfx_sysdata%nuotot, &
+       dimid_norb), "def n_mos" )
+-    call check_nc( nf90_def_dim(ncid, "n_sparse", hfx_sysdata%maxnh, &
++    call check_nc( nf90_def_dim(ncid, "n_sparse", maxnh_file, &
+       dimid_maxnh), "def n_sparse" )
+     call check_nc( nf90_def_dim(ncid, "n_spin", hfx_sysdata%nspin, &
+       dimid_nspin), "def n_spin" )
+@@ -558,16 +571,16 @@ contains
+     count_vec1 = (/ 0 /)
+ 
+     if ( Node ==  0 ) then
+-      count_vec1 = (/ hfx_sysdata%numh /)
++      count_vec1 = (/ hfx_sysdata%nuotot /)
+     endif
+ 
+     call check_nc( nf90_put_var(ncid, varid_numh, numhg, &
+       start=start_vec1, count=count_vec1), "put numh" )
+     call check_nc( nf90_put_var(ncid, varid_listhptr, listhptrg, &
+       start=start_vec1, count=count_vec1), "put listhptr" )
+-    
++
+     if ( Node ==  0 ) then
+-      count_vec1 = (/ hfx_sysdata%maxnh /)
++      count_vec1 = (/ maxnh_file /)
+     endif
+ 
+     call check_nc( nf90_put_var(ncid, varid_listh, listhg, &
+@@ -584,7 +597,7 @@ contains
+       start=start_vec2, count=count_vec2), "put d2sindx" )
+ 
+     if ( Node ==  0 ) then
+-      count_vec2 = (/ hfx_sysdata%maxnh, hfx_sysdata%nspin /)
++      count_vec2 = (/ maxnh_file, hfx_sysdata%nspin /)
+     endif
+ 
+     call check_nc( nf90_put_var(ncid, varid_hfx, HFX, &
+diff --git a/Src/siesta_end.F b/Src/siesta_end.F
+index 2530bea64..c6aeb0204 100644
+--- a/Src/siesta_end.F
++++ b/Src/siesta_end.F
+@@ -226,7 +226,9 @@
+       if ( eris_wanted ) then
+         call nao2gto_libint_free(hfx_libint)
+         call nao2gto_libderiv_free(hfx_libderiv)
+-        deallocate(hfx_gtos)
++        ! hfx_gtos is allocated on rank 0 by initatom and on non-zero ranks
++        ! only when the nao2gto broadcast ran; guard the multi-rank clean-up.
++        if (allocated(hfx_gtos)) deallocate(hfx_gtos)
+       end if
+ #endif  /* SIESTA__HYBRIDXC */
+ 
+diff --git a/Src/siesta_forces.F90 b/Src/siesta_forces.F90
+index c31d019a3..f67db22d4 100644
+--- a/Src/siesta_forces.F90
++++ b/Src/siesta_forces.F90
+@@ -49,7 +49,7 @@ contains
+ 
+     use m_rhog,                only: mix_rhog, compute_charge_diff
+     use siesta_options
+-    use parallel,     only : IOnode, SIESTA_worker
++    use parallel,     only : IOnode, SIESTA_worker, Node
+     use m_state_analysis
+     use m_steps
+     use m_spin,                only: spin
+@@ -96,6 +96,7 @@ contains
+     use m_ts_global_vars,      only: TSmode, TSinit, TSrun, onlyS
+     use siesta_geom,           only: nsc, na_u, xa, ucell, isc_off
+     use sparse_matrices,       only: sparse_pattern, block_dist
++    use class_OrbitalDistribution, only: index_local_to_global
+     use sparse_matrices,       only: Escf, S, maxnh
+     use ts_dq_m,               only: TS_DQ_METHOD
+     use ts_dq_m,               only: TS_DQ_METHOD_FERMI
+@@ -145,6 +146,8 @@ contains
+     logical :: first_scf, SCFconverged
+ #ifdef SIESTA__ASI
+     logical :: asi_imported
++    !> Full dense buffer for the multi-rank ASI bridge.
++    real(dp), allocatable, target :: asi_dense(:,:)
+ #endif
+     real(dp) :: dDmax ! Max. change in DM elements
+     real(dp) :: dHmax ! Max. change in H elements
+@@ -197,17 +200,30 @@ contains
+        call state_init( istep )
+ #ifdef SIESTA__ASI
+        if (asi_global_state%active) then
+-          if (.not. gamma_scf .or. .not. spin%none .or. no_s /= no_u .or. no_l /= no_u) &
+-             call die('ASI requires real, unpolarized Gamma matrices without auxiliary cells or distributed rows')
+-          call Siesta_ASI_Callbacks%invoke_overlap( &
+-               1_c_int, 1_c_int, no_u, listhptr, numh, listh, S)
++          if (.not. gamma_scf .or. .not. spin%none .or. no_s /= no_u) &
++             call die('ASI requires real, unpolarized Gamma matrices without auxiliary cells')
++          ! The ASI callbacks always receive full matrices.  The sparse rows are
++          ! block-distributed across MPI ranks, so gather before exporting and
++          ! scatter imported matrices back into the local rows.
++          call asi_gather_matrix(S, 1.0_dp, asi_dense)
++          call Siesta_ASI_Callbacks%invoke_overlap_dense_real( &
++               1_c_int, 1_c_int, no_u, asi_dense)
+           ! new_DM has allocated/initialized Dscf. Import before setup_H0 and H[rho].
+-          call Siesta_ASI_Callbacks%invoke_dm_init( &
+-               1_c_int, 1_c_int, no_u, listhptr, numh, listh, Dscf(:,1), imported=asi_imported)
+-          if (asi_imported) asi_global_state%dm_import_count = asi_global_state%dm_import_count + 1
++          if (.not. allocated(asi_dense)) allocate(asi_dense(no_u,no_u))
++          asi_dense = 0.0_dp
++          call Siesta_ASI_Callbacks%invoke_dm_init_dense_real( &
++               1_c_int, 1_c_int, no_u, asi_dense, imported=asi_imported)
++          if (asi_imported) then
++             ! The callback data is authoritative on rank 0; the other ranks
++             ! need the same full matrix before scattering their local rows.
++             call asi_broadcast_matrix(asi_dense)
++             call asi_scatter_matrix(asi_dense, 1.0_dp, Dscf(:,1))
++             asi_global_state%dm_import_count = asi_global_state%dm_import_count + 1
++          end if
+           ! Expose the actual initial density as the first item in a requested history.
+-          call Siesta_ASI_Callbacks%invoke_dm( &
+-               1_c_int, 1_c_int, no_u, listhptr, numh, listh, Dscf(:,1))
++          call asi_gather_matrix(Dscf(:,1), 1.0_dp, asi_dense)
++          call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
++               1_c_int, 1_c_int, no_u, asi_dense)
+        end if
+ #endif
+ #ifdef SIESTA__HYBRIDXC
+@@ -436,8 +452,11 @@ contains
+              
+              call compute_scf_dm(iscf)
+ #ifdef SIESTA__ASI
+-             if (asi_global_state%active) call Siesta_ASI_Callbacks%invoke_dm( &
+-                  1_c_int, 1_c_int, no_u, listhptr, numh, listh, Dscf(:,1))
++             if (asi_global_state%active) then
++                call asi_gather_matrix(Dscf(:,1), 1.0_dp, asi_dense)
++                call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
++                     1_c_int, 1_c_int, no_u, asi_dense)
++             end if
+ #endif
+ 
+              ! Maybe set Dold to zero if reading charge or H...
+@@ -454,8 +473,11 @@ contains
+                           
+              call compute_scf_dm(iscf)
+ #ifdef SIESTA__ASI
+-             if (asi_global_state%active) call Siesta_ASI_Callbacks%invoke_dm( &
+-                  1_c_int, 1_c_int, no_u, listhptr, numh, listh, Dscf(:,1))
++             if (asi_global_state%active) then
++                call asi_gather_matrix(Dscf(:,1), 1.0_dp, asi_dense)
++                call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
++                     1_c_int, 1_c_int, no_u, asi_dense)
++             end if
+ #endif
+ 
+              call compute_max_diff(Dold, Dscf, dDmax)
+@@ -802,14 +824,20 @@ contains
+ 
+ #ifdef SIESTA__ASI
+       if (asi_global_state%active) then
++        ! SIESTA stores H in Rydberg; the ASI ABI uses Hartree, hence the 0.5
++        ! gather scale and the 2.0 scatter scale.
++        call asi_gather_matrix(H(:,1), 0.5_dp, asi_dense)
+         if (associated(Siesta_ASI_Callbacks%modify_hamiltonian_callback)) then
+           ! Keep the embedding correction out of the mixing history.
+           allocate(base_h, source=H(:,1))
+-          call Siesta_ASI_Callbacks%invoke_modify_hamiltonian( &
+-            1_c_int, 1_c_int, no_u, listhptr, numh, listh, H(:,1))
++          call Siesta_ASI_Callbacks%invoke_modify_hamiltonian_dense_real( &
++            1_c_int, 1_c_int, no_u, asi_dense)
++          ! Make all ranks use rank 0's correction before updating their rows.
++          call asi_broadcast_matrix(asi_dense)
++          call asi_scatter_matrix(asi_dense, 2.0_dp, H(:,1))
+         end if
+-        call Siesta_ASI_Callbacks%invoke_hamiltonian( &
+-          1_c_int, 1_c_int, no_u, listhptr, numh, listh, H(:,1))
++        call Siesta_ASI_Callbacks%invoke_hamiltonian_dense_real( &
++          1_c_int, 1_c_int, no_u, asi_dense)
+       end if
+ #endif
+       call compute_DM(iteration)
+@@ -819,6 +847,68 @@ contains
+ 
+     end subroutine compute_scf_dm
+ 
++#ifdef SIESTA__ASI
++    !> Gather the local block-distributed sparse rows into a full dense matrix.
++    !>
++    !> `sparse` is the local CSR row block; `scale` converts its units (1 for
++    !> S/DM, 0.5 for the Rydberg Hamiltonian).  The local rows are mapped with
++    !> `block_dist`, then summed across ranks.  With one rank this is just the
++    !> local expansion, so the serial path is unchanged.
++    subroutine asi_gather_matrix(sparse, scale, dense)
++      real(dp), intent(in) :: sparse(:)
++      real(dp), intent(in) :: scale
++      real(dp), allocatable, intent(inout) :: dense(:,:)
++      real(dp), allocatable :: tmp(:,:)
++      integer :: il, ig, j, ierr
++
++      if (.not. allocated(dense)) allocate(dense(no_u,no_u))
++      dense = 0.0_dp
++      do il = 1, no_l
++        ig = index_local_to_global(block_dist, il, Node)
++        do j = listhptr(il) + 1, listhptr(il) + numh(il)
++          if (listh(j) < 1 .or. listh(j) > no_u) &
++            call die('ASI multirank gather: column outside the unit cell')
++          dense(ig, listh(j)) = scale * sparse(j)
++        end do
++      end do
++#ifdef MPI
++      allocate(tmp(no_u,no_u))
++      tmp = dense
++      call MPI_AllReduce(tmp(1,1), dense(1,1), no_u*no_u, &
++           MPI_Double_Precision, MPI_sum, MPI_Comm_World, ierr)
++      deallocate(tmp)
++#endif
++    end subroutine asi_gather_matrix
++
++    !> Scatter a full dense matrix back into the local sparse row block.
++    subroutine asi_scatter_matrix(dense, scale, sparse)
++      real(dp), intent(in) :: dense(:,:)
++      real(dp), intent(in) :: scale
++      real(dp), intent(inout) :: sparse(:)
++      integer :: il, ig, j
++
++      do il = 1, no_l
++        ig = index_local_to_global(block_dist, il, Node)
++        do j = listhptr(il) + 1, listhptr(il) + numh(il)
++          if (listh(j) < 1 .or. listh(j) > no_u) &
++            call die('ASI multirank scatter: column outside the unit cell')
++          sparse(j) = scale * dense(ig, listh(j))
++        end do
++      end do
++    end subroutine asi_scatter_matrix
++
++    !> Make rank 0's dense matrix authoritative on every rank.
++    subroutine asi_broadcast_matrix(dense)
++      real(dp), intent(inout) :: dense(:,:)
++      integer :: ierr
++
++#ifdef MPI
++      call MPI_Bcast(dense(1,1), no_u*no_u, MPI_Double_Precision, 0, &
++           MPI_Comm_World, ierr)
++#endif
++    end subroutine asi_broadcast_matrix
++#endif /* SIESTA__ASI */
++
+     ! Read the Hamiltonian from a file
+     subroutine get_H_from_file()
+       use sparse_matrices, only: maxnh, numh, listh, listhptr

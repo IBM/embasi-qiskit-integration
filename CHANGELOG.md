@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   extra: the package's circuit modules import it unconditionally. The
   `quantum` extra now contains only `qiskit-aer`, `qiskit-addon-sqd` and
   `ffsim`.
+- The parallel-NetCDF helper passes `--disable-libxml2` (DAP is disabled, so
+  the bundled parser suffices) and the native build finds libint's pkg-config
+  file under `lib64` as well as `lib`.  The toolchain can build OpenBLAS with
+  `DYNAMIC_ARCH=1` for clusters whose login and compute nodes differ.
 - `qiskit-fermions` moves from 0.1.x to `>=0.3.1,<0.4`. Since 0.2 the preset
   Jordan–Wigner `Evolution` synthesis no longer simplifies its image, so the SqDRIFT
   pass manager wraps it in `simplify(jordan_wigner)` (otherwise `method="exact"` fails
@@ -22,6 +26,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   and CP-SAT).
 
 ### Added
+- Native SIESTA toolchain builder (`scripts/build_siesta_toolchain.sh`) for
+  Linux hosts without root, MPI or the math libraries: OpenMPI, OpenBLAS,
+  ScaLAPACK, FFTW and (when needed) zlib from pinned, checksum-verified sources
+  with per-component stamps, runtime probes and a generated `env.sh`.
+- LSF job-array tooling for the butyronitrile scan
+  (`scripts/benchmarks/submit_butyronitrile_lsf.sh`,
+  `scripts/benchmarks/merge_structural_scan.py`): one CPU-only task per
+  geometry, a dependent merge/compare job, and `--ranks-per-geometry` for
+  multi-rank SIESTA.
+- SIESTA ASI multi-rank support through the maintained
+  `scripts/patches/siesta-asi-multirank.patch`, applied by the native build:
+  `SIESTA_ASI_MULTIRANK=1` lets the SIESTA/QCOMP layer use N MPI ranks while
+  the high-level FCI/Qiskit solve stays on rank 0 and is broadcast.  The
+  native build always applies the patch -- there is no separate serial build;
+  one rank (no `mpirun`, or `mpirun -n 1`) is a runtime choice.  Validated
+  on butyronitrile geometry 08 on the same node: two ranks match the one-rank
+  energy to 6.1e-9 Ha and run 1.26x faster (1375 s vs 1737 s); a 4-rank probe
+  matches its same-node one-rank run to 2.6e-8 Ha at 1.29x (860 s vs 1109 s),
+  so scaling saturates and two ranks are the default.  The patch also
+  fixes QCOMP's rank-local parallel-NetCDF metadata and an unguarded
+  `hfx_gtos` deallocation.  A stock libsiesta still refuses multi-rank runs;
+  QCOMP fitting/ERI arithmetic varies with CPU model (~mHa), so compare
+  against a same-node one-rank control.
 - Initial open-source release of `embasi-qiskit-integration`, coupling EmbASI
   projection-based embedding with the Qiskit SQD stack.
 - SqDRIFT mode relabeling (`build_sqdrift_circuits(optimize=True)`, on by default
