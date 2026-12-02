@@ -202,10 +202,17 @@ class SiestaAdapter(QMCodeASIAdapter):
         if not asi.dm_storage:
             raise RuntimeError("SIESTA ASI exported no density matrix")
 
+        imported = getattr(atomsembed, "density_matrix_in", None) is not None
+        # SIESTA exports the DM it starts from (the imported one, if any), then
+        # each step's output DM.  A non-SCF evaluation needs the first, for
+        # Tr(D_in H[D_in]); an SCF's output is the last.
+        dm_index = 0 if imported else max(asi.dm_storage)
+        _record_scf_status(atomsembed, asi, non_scf=imported)
+
         # EmbASI clears density_matrix_in as soon as run_noscf/run_scf returns,
         # but the energy-reference alignment needs the *input* density used for
         # this layer.  extract_matrices runs while it is still live.
-        if getattr(atomsembed, "density_matrix_in", None) is not None:
+        if imported:
             raw = atomsembed.density_matrix_in
             # SpinKpointArray has n_spins/n_kpoints and no __array__; take the
             # spin-summed (nao, nao) block.  Restricted SIESTA has n_spin=1.
@@ -218,6 +225,11 @@ class SiestaAdapter(QMCodeASIAdapter):
                 blocks = [arr]
             density = sum(blocks)
             atomsembed._siesta_input_density = np.array(density.real, copy=True)
+            _check_first_dm_is_imported(
+                atomsembed._siesta_input_density,
+                np.asarray(SpinKpointArray(asi.dm_storage[0], n_spins, n_kpoints)[0, 0]).real,
+                np.asarray(asi.overlap_storage[next(iter(asi.overlap_storage))]).real,
+            )
 
         return {
             "n_spins": n_spins,
@@ -231,9 +243,63 @@ class SiestaAdapter(QMCodeASIAdapter):
             "ham_estat_xc": zero,
             "ham_tot": ham_tot,
             "ovlp": SpinKpointArray(asi.overlap_storage, n_spins, n_kpoints),
-            "dm": SpinKpointArray(asi.dm_storage[0], n_spins, n_kpoints),
+            "dm": SpinKpointArray(asi.dm_storage[dm_index], n_spins, n_kpoints),
             "dm_localised": None,
         }
+
+
+def _scf_converged(asi: Any) -> bool | None:
+    """``ASI_is_scf_converged()`` while the library is live; ``None`` if it lacks it."""
+    lib = getattr(asi, "lib", None)
+    if lib is None or not hasattr(lib, "ASI_is_scf_converged"):
+        return None
+    return bool(asi.is_scf_converged)
+
+
+def _record_scf_status(atomsembed: Any, asi: Any, *, non_scf: bool) -> None:
+    """Keep the SCF status on the layer: EmbASI finalises ASI right after extraction.
+
+    A non-SCF evaluation is one SCF step at the imported density (``ASI_init``
+    rejects zero steps) and reports ``max_cycle=0``, so convergence checks skip it.
+    """
+    converged = _scf_converged(asi)
+    if converged is None:
+        atomsembed._siesta_scf_status = None
+        return
+    runtime = getattr(atomsembed, "runtime_calc", None)
+    max_cycle = _fdf(runtime).get("MaxSCFIterations") if runtime is not None else None
+    energy = getattr(atomsembed, "total_energy", None)
+    atomsembed._siesta_scf_status = {
+        "converged": converged,
+        "max_cycle": 0 if non_scf else max_cycle,
+        "e_tot": None if energy is None else float(energy) / 27.211384500,
+        "conv_tol": None,
+        "hint": "Try a larger --scf_max_cycle.",
+    }
+
+
+def _check_first_dm_is_imported(
+    imported: np.ndarray, first: np.ndarray, overlap: np.ndarray
+) -> None:
+    """Raise if SIESTA's first DM export is not the density EmbASI imported.
+
+    The non-SCF energy correction pairs that export with H[D_in].  An interface
+    that kept only the last DM (as FHI-aims does) would hand over D_out instead,
+    shifting the energy without any error.  SIESTA stores the DM on its sparse
+    H/S pattern, so only those elements are compared.
+    """
+    if imported.shape != first.shape:
+        return
+    mask = overlap != 0.0
+    scale = max(1.0, float(np.abs(imported).max(initial=0.0)))
+    deviation = float(np.abs((first - imported)[mask]).max(initial=0.0))
+    if deviation > 1e-8 * scale:
+        raise RuntimeError(
+            "SIESTA ASI's first DM export differs from the imported density "
+            f"(max |dD| = {deviation:.3e} on the H/S pattern); the DM export layout "
+            "changed, so the non-SCF energy correction would use the wrong density. "
+            "Update SiestaAdapter.extract_matrices (TODO(embasi-siesta-shim))."
+        )
 
 
 def install_siesta_adapter() -> bool:

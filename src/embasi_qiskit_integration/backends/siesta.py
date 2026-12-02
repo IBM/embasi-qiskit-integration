@@ -672,6 +672,18 @@ def atomic_reference_energy(layer: Any) -> float:
     return float(match.group(1)) / 27.211384500  # SIESTA prints Ena in eV
 
 
+def siesta_layer_scf_status(layer: Any) -> dict[str, Any] | None:
+    """SCF status of a SIESTA layer's last run, from ``ASI_is_scf_converged()``.
+
+    ``None`` when the layer has not run, or its libsiesta does not export the flag.
+
+    TODO(embasi-siesta-shim): read EmbASI's own flag once its Siesta adapter
+    exposes one; the shim records this while ASI is still live.
+    """
+    status = getattr(layer, "_siesta_scf_status", None)
+    return dict(status) if isinstance(status, dict) else None
+
+
 def _log_energy(log: Path, key: str) -> float:
     """Read one ``siesta: <key> = <value>`` energy from ``total.log``, in Ha."""
     text = log.read_text(errors="replace")
@@ -896,6 +908,7 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
         # The WF downfold needs veff_ll(dm) at arbitrary densities; SIESTA can
         # evaluate that (one ASI run), it is just not cheap.
         arbitrary_dm_veff=True,
+        scf_status=siesta_layer_scf_status,
         # ASI's energy is an SCF total; E_nuc comes from the pseudopotential charges.
         nuclear_energy=lambda: nuclear_repulsion(atoms),
         # Put the bare-Hamiltonian FCI on the same energy zero as EmbASI's
