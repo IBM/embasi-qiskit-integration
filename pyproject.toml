@@ -57,7 +57,7 @@ sci-solvers = [
 # one, so on a cluster with its own MPI this would shadow it and mismatch its mpirun.
 mpi      = ["mpich; sys_platform == 'linux'"]
 chem     = ["rdkit>=2023.9"]         # SMILES-derived charge in molecule/geometry.py (optional)
-dev      = ["pytest>=7", "pytest-cov", "ruff==0.15.20", "mypy>=2.2,<2.4", "pre-commit", "rdkit>=2023.9"]
+dev      = ["pytest>=7", "pytest-cov", "ruff==0.15.20", "mypy>=2.4,<2.5", "pre-commit", "rdkit>=2023.9"]
 # Every runtime extra in one shot (excludes `dev` tooling).
 all      = ["embasi-qiskit-integration[quantum,fermions,relabel,hardware,embed,siesta,sci-solvers]"]
 
