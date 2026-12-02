@@ -551,14 +551,19 @@ def _require_scf_converged(layer: Any, what: str, status: Any = _PYSCF_STATUS) -
     """
     if status is _PYSCF_STATUS:
         status = pyscf_layer_scf_status(layer)
-    if not isinstance(status, dict) or status.get("max_cycle", 1) <= 0:
+    if not isinstance(status, dict):
+        return
+    # ``None``: the code's own default cap (SIESTA without --scf_max_cycle), still an SCF.
+    max_cycle = status.get("max_cycle", 1)
+    if max_cycle is not None and max_cycle <= 0:
         return
     if not status["converged"]:
         e_tot = status.get("e_tot")
         energy = f"{e_tot:.8f} Ha" if e_tot is not None else "unknown"
         hint = status.get("hint") or "Try a larger --scf_max_cycle."
+        cycles = "its default cycle limit" if max_cycle is None else f"{max_cycle} cycles"
         raise RuntimeError(
-            f"The {what} did not converge in {status.get('max_cycle')} cycles (E = {energy}); "
+            f"The {what} did not converge in {cycles} (E = {energy}); "
             f"EmbASI would continue from the input density. {hint}"
         )
 
@@ -993,8 +998,11 @@ class ProjectionEmbeddingAdapter:
         carries only ``no_scf``), and its low-level SCF is observed not to converge
         even on a 6-atom sto-3g monomer -- it prints ``SCF not converged.`` and
         continues.  So this reports what is actually available rather than
-        synthesising a flag: the two low-level energies the energy assembly reads, and
-        the high-level mean field's own convergence state (as the backend reports it).  ``a_ll_no_scf``
+        synthesising a flag: the supersystem SCF's state where the backend reads one
+        (``ab_ll_scf_converged``: PySCF's ``converged``, SIESTA's
+        ``ASI_is_scf_converged``; ``None`` otherwise), the two low-level energies the
+        energy assembly reads, and the high-level mean field's own convergence state
+        (as the backend reports it).  ``a_ll_no_scf``
         distinguishes a genuine SCF from the ``run_noscf`` path
         ``run_low_level_a_only`` uses.
 
@@ -1004,7 +1012,9 @@ class ProjectionEmbeddingAdapter:
         """
         hl_status = backend_method(self.ints, "hl_scf_status")
         hl: dict[str, Any] = hl_status() if hl_status is not None else {}
+        ab_ll = self._layer_scf_status(getattr(self.p, "AB_LL", None)) or {}
         diagnostics: dict[str, Any] = {
+            "ab_ll_scf_converged": ab_ll.get("converged"),
             "a_ll_no_scf": getattr(self.p.A_LL, "no_scf", None),
             "mf_hl_converged": hl.get("converged"),
             "mf_hl_conv_tol": hl.get("conv_tol"),

@@ -63,6 +63,8 @@ typedef int (*ASI_set_dmhs_callback_t)(void*, int, int, int*, void*, ASI_matrix_
 
 static int g_active = 0;
 static int g_converged = 1;
+static int g_converge_target = 1;
+static int g_dm_last_only = 0;
 static int g_ham_calls = 1;
 static int g_last_ham_calls = 0;
 static int g_dm_import_changed = 0;
@@ -105,6 +107,10 @@ void ASI_init(const char *inputpath, const char *outputfilename, int comm) {
     env = getenv("FAKE_HAM_CALLS");
     g_ham_calls = env ? atoi(env) : 1;
     if (g_ham_calls < 1) g_ham_calls = 1;
+    env = getenv("FAKE_CONVERGED");
+    g_converge_target = env ? atoi(env) : 1;
+    env = getenv("FAKE_DM_LAST_ONLY");
+    g_dm_last_only = env ? atoi(env) : 0;
     env = getenv("FAKE_ENERGY");
     if (env) g_energy = atof(env);
 }
@@ -119,18 +125,23 @@ void ASI_run(void) {
     fill_diag(S, 1.0);
     fill_diag(DM, 0.0);
     for (i = 0; i < 5; i++) DM[i + i * N_BASIS] = 2.0;  /* 10 electrons, closed shell */
-    /* SIESTA order: overlap, dm_init, dm, then one total H per SCF step. */
+    /* SIESTA order: overlap, dm_init, the starting DM, then per SCF step one
+       total H and that step's output DM.  FAKE_DM_LAST_ONLY mimics an
+       interface that keeps only the final DM (FHI-aims style). */
     if (cb_ovlp) cb_ovlp(aux_ovlp, 1, 1, NULL, S, &md);
     if (cb_dm_init) g_dm_import_changed = cb_dm_init(aux_dm_init, 1, 1, NULL, DM, &md);
-    if (cb_dm) cb_dm(aux_dm, 1, 1, NULL, DM, &md);
+    if (cb_dm && !g_dm_last_only) cb_dm(aux_dm, 1, 1, NULL, DM, &md);
     fill_diag(H, 0.0);
     for (step = 0; step < g_ham_calls; step++) {
-        /* Distinct per export, so "last H" is observable in the tests. */
+        /* Distinct per export, so "last H" / "last DM" are observable. */
         for (i = 0; i < N_BASIS; i++) H[i + i * N_BASIS] = -0.5 + 0.1 * i + 0.01 * step;
         if (cb_ham) cb_ham(aux_ham, 1, 1, NULL, H, &md);
+        DM[0] += 0.01;  /* the step's output DM */
+        if (cb_dm && (!g_dm_last_only || step == g_ham_calls - 1))
+            cb_dm(aux_dm, 1, 1, NULL, DM, &md);
     }
     g_last_ham_calls = g_ham_calls;
-    g_converged = 1;
+    g_converged = g_converge_target;
 }
 
 int ASI_n_atoms(void) { return N_ATOMS; }

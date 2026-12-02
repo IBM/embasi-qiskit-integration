@@ -182,12 +182,14 @@ def test_calculator_writes_single_dm_use_save_false_and_pseudos(siesta_env, tmp_
 
 # TODO(embasi-siesta-shim): remove/port once EmbASI's Siesta adapter defines the
 # Hamiltonian-component extraction (last H = total, or upstream K/V/H exports).
-def test_adapter_extracts_last_total_hamiltonian(siesta_env, monkeypatch, tmp_path):
+def _fake_extract(siesta_env, monkeypatch, tmp_path, *, dm_in=None, **env):
+    """Run one fake SIESTA ASI cycle and return (adapter output, layer stand-in)."""
     from asi4py.pyasi import ASIlib
     from ase.build import molecule
     from embasi_qiskit_integration.backends._embasi_compat import SiestaAdapter
 
-    monkeypatch.setenv("FAKE_HAM_CALLS", "3")
+    for key, value in {"FAKE_HAM_CALLS": "3", **env}.items():
+        monkeypatch.setenv(key, value)
     atoms = molecule("H2O")
     calc = make_calculator(siesta_env, tmp_path)
     work = tmp_path / "asi"
@@ -199,28 +201,38 @@ def test_adapter_extracts_last_total_hamiltonian(siesta_env, monkeypatch, tmp_pa
 
     asi = ASIlib(siesta_env.lib, initializer, None, atoms, work_dir=str(work))
     asi.init()
-
     adapter = SiestaAdapter()
     fake_calc = SimpleNamespace(asi=asi)
-    fake_embed = SimpleNamespace(
+    embed = SimpleNamespace(
+        atoms=SimpleNamespace(calc=fake_calc),
         blacs_ctxt_tag=None,
         blacs_descr_tag=None,
         flag_huz=False,
-        density_matrix_in=None,
+        density_matrix_in=dm_in,
         fock_embedding_matrix=None,
-        truncate=False,
-    )
-    adapter.register_import_export_hooks(fake_calc, fake_embed)
-    asi.run()
-    assert asi.ham_count == 3
-
-    embed = SimpleNamespace(
-        atoms=SimpleNamespace(calc=fake_calc),
         parallel=False,
         truncate=False,
-        fock_embedding_matrix=None,
+        runtime_calc=calc,
+        total_energy=-27.211384500,
     )
-    out = adapter.extract_matrices(embed)
+    adapter.register_import_export_hooks(fake_calc, embed)
+    asi.run()
+    try:
+        return adapter.extract_matrices(embed), embed
+    finally:
+        asi.close()
+
+
+def _imported_dm():
+    from embasi.ks_array import SpinKpointArray
+
+    dm = np.diag([1.5, 1.0, 0.5, 2.0, 0.0, 1.0, 2.0])
+    dm[0, 3] = dm[3, 0] = 0.25  # off the fake's diagonal H/S pattern: not compared
+    return SpinKpointArray({(0, 0): dm}, n_spin=1, n_kpoints=1)
+
+
+def test_adapter_extracts_last_total_hamiltonian(siesta_env, monkeypatch, tmp_path):
+    out, _ = _fake_extract(siesta_env, monkeypatch, tmp_path)
     assert out["n_basis"] == 7
     assert np.asarray(out["basis_atoms"]).tolist() == [0, 0, 0, 1, 1, 2, 2]
     # H is exported once per SCF step with a distinct diagonal; the LAST one is
@@ -229,8 +241,46 @@ def test_adapter_extracts_last_total_hamiltonian(siesta_env, monkeypatch, tmp_pa
     assert np.allclose(out["ham_kin"][0, 0], out["ham_tot"][0, 0])
     assert np.allclose(out["ham_estat_xc"][0, 0], 0.0)
     assert float(out["ovlp"][0, 0][0, 0]) == pytest.approx(1.0)
-    assert float(out["dm"][0, 0][0, 0]) == pytest.approx(2.0)
-    asi.close()
+    # An SCF's output DM is the last step's (2.0 + 3 x 0.01), not the starting one.
+    assert float(out["dm"][0, 0][0, 0]) == pytest.approx(2.03)
+
+
+def test_adapter_non_scf_dm_is_the_imported_density(siesta_env, monkeypatch, tmp_path):
+    out, embed = _fake_extract(siesta_env, monkeypatch, tmp_path, dm_in=_imported_dm())
+    assert np.allclose(out["dm"][0, 0], embed._siesta_input_density)
+    assert embed._siesta_scf_status["max_cycle"] == 0
+
+
+def test_adapter_refuses_a_last_dm_only_export(siesta_env, monkeypatch, tmp_path):
+    with pytest.raises(RuntimeError, match="first DM export differs"):
+        _fake_extract(
+            siesta_env, monkeypatch, tmp_path, dm_in=_imported_dm(), FAKE_DM_LAST_ONLY="1"
+        )
+
+
+@pytest.mark.parametrize("converged", [True, False])
+def test_scf_status_reads_asi_is_scf_converged(siesta_env, monkeypatch, tmp_path, converged):
+    from embasi_qiskit_integration.projection_embedding_adapter import _require_scf_converged
+
+    _, embed = _fake_extract(siesta_env, monkeypatch, tmp_path, FAKE_CONVERGED=str(int(converged)))
+    status = S.siesta_layer_scf_status(embed)
+    assert status["converged"] is converged
+    assert status["max_cycle"] is None  # no cap set: SIESTA's default, still an SCF
+    assert status["e_tot"] == pytest.approx(-1.0)
+    if converged:
+        _require_scf_converged(embed, "AB_LL", status)
+    else:
+        with pytest.raises(RuntimeError, match="did not converge"):
+            _require_scf_converged(embed, "AB_LL", status)
+
+
+def test_scf_status_is_none_without_the_asi_flag():
+    from embasi_qiskit_integration.backends._embasi_compat import _record_scf_status
+
+    layer = SimpleNamespace()
+    _record_scf_status(layer, SimpleNamespace(lib=object()), non_scf=False)
+    assert S.siesta_layer_scf_status(layer) is None
+    assert S.siesta_layer_scf_status(SimpleNamespace()) is None
 
 
 def test_atomic_reference_energy_parses_total_log(tmp_path):
