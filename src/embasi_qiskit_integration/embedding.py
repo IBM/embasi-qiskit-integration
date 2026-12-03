@@ -740,6 +740,12 @@ class EmbeddingWorkflow(BaseSettings):
     # more diffuse NAOs; 0.1 eV is the ASE/SIESTA default, 0.01-0.05 eV is a
     # tighter near-limit setting.
     siesta_energy_shift: float = 0.1
+    # --qm_code siesta only: where the AO ERIs come from.  "qcomp" reads QCOMP's
+    # stored 4-index file; "df" density-fits them in QCOMP's Gaussian fit basis,
+    # avoiding QCOMP's dense ERI reservation on large systems.  The DF auxiliary
+    # basis is PySCF's even-tempered default, "etb:<beta>", or a PySCF basis name.
+    siesta_eri: Literal["qcomp", "df"] = "qcomp"
+    siesta_df_auxbasis: str | None = None
     basis: str = "sto-3g"  # matches the EmbASI developers' example
     xc_ll: str = "PBE"
     # HF high level -> the WF-in-DFT path (the SQD integration this package is
