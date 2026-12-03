@@ -33,7 +33,10 @@ and a real build):
 * no pure-HF mean field: the branch supports hybrid XC (PBE0/HSE06, <=50% exchange)
   but not the 100% exchange a ``veff_hf`` probe would need;
 * **AO ERIs**, when built with ``SIESTA_WITH_QCOMP=ON`` (hybrid-XC/libint), via the
-  NetCDF file read by :class:`~._siesta_qcomp.SiestaEriProvider`.
+  NetCDF file read by :class:`~._siesta_qcomp.SiestaEriProvider`.  QCOMP reserves
+  ``maxnhg**2`` ERI slots per rank, which rules out large clusters; with
+  ``siesta_eri="df"`` only a one-atom-per-species QCOMP run supplies the Gaussian fit
+  and :class:`~._siesta_df.SiestaDFEriProvider` density-fits the ERIs in it.
 
 The backend declares ``hcore``/``energy_elec``/``eri``/``exact_exchange``/
 ``arbitrary_dm_veff``.  The A-fragment footing is the supersystem frame:
@@ -77,6 +80,7 @@ from typing import Any
 
 import numpy as np
 
+from embasi_qiskit_integration.backends._siesta_df import ORB_GAUSS_GLOB, SiestaDFEriProvider
 from embasi_qiskit_integration.backends._siesta_qcomp import QCOMP_ERI_NAME, SiestaEriProvider
 from embasi_qiskit_integration.backends.callback import CallbackIntegrals, LayerEvaluator
 from embasi_qiskit_integration.backends.registry import QMBackend, register_backend
@@ -247,34 +251,40 @@ def orb_indx_ao_labels(
     mislabel the basis: the orbital count must match ``nao`` and, when supplied, the
     per-AO atom map must match ASI's ``basis_atoms``.
     """
-    expected_atoms = None if basis_atoms is None else np.asarray(basis_atoms, dtype=int)
 
     def load() -> list[tuple[int, str, str, str]]:
-        exact = Path(path)
-        if exact.is_file():
-            source = exact
-        else:
-            hits = sorted(exact.parent.glob("*.ORB_INDX"))
-            if not hits:
-                raise RuntimeError(
-                    f"no .ORB_INDX under {exact.parent}; cannot label SIESTA's AO basis"
-                )
-            source = hits[0]
-        orbitals = read_orb_indx(source)
-        if nao is not None and len(orbitals) != nao:
-            raise RuntimeError(
-                f"{source} lists {len(orbitals)} orbitals but the ASI basis has {nao}; "
-                "the file does not describe this calculation"
-            )
-        atoms = basis_atoms_from_orbitals(orbitals)
-        if expected_atoms is not None and not np.array_equal(atoms, expected_atoms):
-            raise RuntimeError(
-                f"{source} atom map differs from ASI's basis_atoms; refusing to label "
-                "the basis from a mismatched file"
-            )
-        return ao_labels_from_orbitals(orbitals)
+        return ao_labels_from_orbitals(_checked_orbitals(path, nao, basis_atoms))
 
     return load
+
+
+def _checked_orbitals(
+    path: str | Path, nao: int | None, basis_atoms: np.ndarray | None
+) -> list[SiestaOrbital]:
+    """``read_orb_indx`` of ``path`` (or the directory's only ``*.ORB_INDX``), checked
+    against ASI's basis size and AO-to-atom map."""
+    exact = Path(path)
+    if exact.is_file():
+        source = exact
+    else:
+        hits = sorted(exact.parent.glob("*.ORB_INDX"))
+        if not hits:
+            raise RuntimeError(f"no .ORB_INDX under {exact.parent}; cannot label SIESTA's AO basis")
+        source = hits[0]
+    orbitals = read_orb_indx(source)
+    if nao is not None and len(orbitals) != nao:
+        raise RuntimeError(
+            f"{source} lists {len(orbitals)} orbitals but the ASI basis has {nao}; "
+            "the file does not describe this calculation"
+        )
+    if basis_atoms is not None and not np.array_equal(
+        basis_atoms_from_orbitals(orbitals), np.asarray(basis_atoms, dtype=int)
+    ):
+        raise RuntimeError(
+            f"{source} atom map differs from ASI's basis_atoms; refusing to label "
+            "the basis from a mismatched file"
+        )
+    return orbitals
 
 
 def probe_basis(atoms: Any, cfg: Any, *, directory: str | Path) -> list[SiestaOrbital]:
@@ -362,6 +372,26 @@ def _write_inputfiles(
     )
 
 
+#: fdf options that make SIESTA-QCOMP write the AO ERIs (and nao2gto's
+#: ``ORB.GAUSS.*`` fits) into the ASI work directory.
+_QCOMP_FDF: dict[str, Any] = {
+    "QComp.Workflow": "DROP",
+    "QComp.Protocol": "FILE",
+    "QComp.DataAddress": QCOMP_ERI_NAME,
+    # Store every ERI regardless of the current DM (DM_max = 1); otherwise
+    # the zero-density reference evaluation would write an empty file.
+    "HFX.TruncateDM": False,
+    "HFX.StoreERIsTolerance": 1e-12,
+    # QComp-only runs (eris_wanted and not hfx_wanted) force QCOMP's
+    # short-range erfc(omega*r)/r operator.  With the default omega=0.11
+    # the exported values are NOT full Coulomb and cannot be used as the
+    # FCI h2 tensor.  A tiny omega makes erfc(omega*r) ~ 1, i.e. full 1/r.
+    # Verified against a PySCF primitive-GTO reference: QCOMP self-ERIs
+    # then equal the full-Coulomb values to float32 precision.
+    "HFX.Omega": 1.0e-8,
+}
+
+
 def siesta_calculator(
     cfg: Any,
     *,
@@ -426,24 +456,7 @@ def siesta_calculator(
     if max_scf_cycles is not None:
         fdf_arguments["MaxSCFIterations"] = int(max_scf_cycles)
     if qcomp_eris:
-        fdf_arguments.update(
-            {
-                "QComp.Workflow": "DROP",
-                "QComp.Protocol": "FILE",
-                "QComp.DataAddress": QCOMP_ERI_NAME,
-                # Store every ERI regardless of the current DM (DM_max = 1); otherwise
-                # the zero-density reference evaluation would write an empty file.
-                "HFX.TruncateDM": False,
-                "HFX.StoreERIsTolerance": 1e-12,
-                # QComp-only runs (eris_wanted and not hfx_wanted) force QCOMP's
-                # short-range erfc(omega*r)/r operator.  With the default omega=0.11
-                # the exported values are NOT full Coulomb and cannot be used as the
-                # FCI h2 tensor.  A tiny omega makes erfc(omega*r) ~ 1, i.e. full 1/r.
-                # Verified against a PySCF primitive-GTO reference: QCOMP self-ERIs
-                # then equal the full-Coulomb values to float32 precision.
-                "HFX.Omega": 1.0e-8,
-            }
-        )
+        fdf_arguments.update(_QCOMP_FDF)
     # TODO(embasi-siesta-shim): drop the dynamic subclass once EmbASI calls
     # write_input directly; the class name must stay "Siesta" for its adapter
     # dispatch, and the method must live on the class so deepcopy rebinds it.
@@ -602,6 +615,63 @@ def probe_basis_asi(
         except OSError:
             pass
     return n_basis, basis_atoms
+
+
+def species_probe_atoms(atoms: Any, spacing: float = 6.0) -> Any:
+    """One atom per SIESTA species (symbol and tag), on a line ``spacing`` Angstrom apart."""
+    from ase import Atoms
+
+    species = list(dict.fromkeys(zip(atoms.get_chemical_symbols(), atoms.get_tags().tolist())))
+    probe = Atoms(
+        [symbol for symbol, _tag in species],
+        positions=[(spacing * i, 0.0, 0.0) for i in range(len(species))],
+        tags=[tag for _symbol, tag in species],
+    )
+    ensure_vacuum_cell(probe)
+    return probe
+
+
+def probe_gaussian_basis(
+    atoms: Any, calc: Any, *, directory: str | Path, lib_path: str | None = None
+) -> Path:
+    """Have nao2gto write each species' ``ORB.GAUSS.*`` from a one-atom-per-species run.
+
+    The fits depend only on species, basis and pseudopotential, so this tiny
+    QCOMP run supplies the density-fitted provider without QCOMP's
+    ``maxnhg**2`` ERI reservation on the full system.  Same one-step ASI
+    lifecycle as :func:`probe_basis_asi`.
+    """
+    lib_path = lib_path or require_asi_support()
+    from asi4py.asecalc import ASI_ASE_calculator
+
+    work = Path(directory)
+    work.mkdir(parents=True, exist_ok=True)
+    for stale in work.glob(ORB_GAUSS_GLOB):
+        stale.unlink()
+    probe = copy.deepcopy(calc)
+    probe.directory = "."
+    probe.parameters["fdf_arguments"] = {
+        **probe.parameters.get("fdf_arguments", {}),
+        **_QCOMP_FDF,
+        "MaxSCFIterations": 1,
+        "SCFMustConverge": False,
+    }
+
+    def write_input(asi: Any) -> None:
+        probe.write_inputfiles(asi.atoms, properties=["energy"])
+
+    probe_atoms = species_probe_atoms(atoms)
+    asi_calc = ASI_ASE_calculator(lib_path, write_input, None, probe_atoms, work_dir=str(work))
+    try:
+        asi_calc.get_potential_energy()
+    finally:
+        asi_calc.close()
+    if not any(work.glob(ORB_GAUSS_GLOB)):
+        raise RuntimeError(
+            f"the species probe in {work} wrote no {ORB_GAUSS_GLOB}; the SIESTA build "
+            "needs SIESTA_WITH_QCOMP=ON (nao2gto)"
+        )
+    return work
 
 
 @functools.lru_cache(maxsize=None)
@@ -784,6 +854,8 @@ def nuclear_repulsion(atoms: Any) -> float:
         "siesta_basis": "DZP",
         "siesta_mesh_cutoff": 200.0,
         "siesta_energy_shift": 0.1,
+        "siesta_eri": "qcomp",
+        "siesta_df_auxbasis": None,
     },
 )
 def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
@@ -854,6 +926,11 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
             "--qm_code siesta: EmbASI has no QMCodeAdapter for SIESTA and the "
             "compatibility shim could not be installed; check the EmbASI/asi4py install."
         )
+    eri_mode = str(getattr(cfg, "siesta_eri", "qcomp")).strip().lower()
+    if eri_mode not in {"qcomp", "df"}:
+        raise ValueError(f"--siesta_eri must be 'qcomp' or 'df', got {cfg.siesta_eri!r}")
+    if eri_mode == "qcomp" and getattr(cfg, "siesta_df_auxbasis", None) is not None:
+        raise ValueError("--siesta_df_auxbasis only applies with --siesta_eri df")
     ensure_vacuum_cell(atoms)
     workdir = Path(getattr(cfg, "siesta_workdir", None) or "siesta_calc")
     calc_ll = siesta_calculator(
@@ -862,7 +939,7 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
         directory=".",
         max_scf_cycles=getattr(cfg, "scf_max_cycle", None),
         require_asi=True,
-        qcomp_eris=True,
+        qcomp_eris=eri_mode == "qcomp",
     )
     # Placeholder for EmbASI's A_HL layer; the WF path never runs it.
     calc_hl = siesta_calculator(
@@ -877,8 +954,24 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
     n_basis, basis_atoms = probe_basis_asi(
         atoms, calc_ll, directory=workdir / "basis_probe", lib_path=lib_path
     )
-    # The provider reads the file the low-level evaluator writes (same label).
-    eri_provider = SiestaEriProvider(workdir / "eval_ll" / QCOMP_ERI_NAME, n_ao=n_basis)
+    orb_indx = workdir / "eval_ll" / "siesta.ORB_INDX"
+    eri_provider: SiestaEriProvider | SiestaDFEriProvider
+    if eri_mode == "df":
+        # The low-level runs skip QCOMP; the AO table is read from their .ORB_INDX
+        # on first use, once a run has written it.
+        gauss_dir = probe_gaussian_basis(
+            atoms, calc_ll, directory=workdir / "gauss_probe", lib_path=lib_path
+        )
+        eri_provider = SiestaDFEriProvider(
+            atoms,
+            gauss_dir=gauss_dir,
+            orbitals=lambda: _checked_orbitals(orb_indx, n_basis, basis_atoms),
+            n_ao=n_basis,
+            auxbasis=getattr(cfg, "siesta_df_auxbasis", None),
+        )
+    else:
+        # The provider reads the file the low-level evaluator writes (same label).
+        eri_provider = SiestaEriProvider(workdir / "eval_ll" / QCOMP_ERI_NAME, n_ao=n_basis)
     symbols = atoms.get_chemical_symbols()
     ints = CallbackIntegrals(
         ev_ll,
@@ -890,9 +983,7 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
         # evaluator writes .ORB_INDX into this directory, so label-aware selection
         # (--avas_ao_labels on SIESTA) resolves the full (atom, element, shell, m)
         # table lazily; without labels the file is never read.
-        ao_labels=orb_indx_ao_labels(
-            workdir / "eval_ll" / "siesta.ORB_INDX", nao=n_basis, basis_atoms=basis_atoms
-        ),
+        ao_labels=orb_indx_ao_labels(orb_indx, nao=n_basis, basis_atoms=basis_atoms),
         describe={
             "basis": f"siesta:{getattr(cfg, 'siesta_basis', 'DZP')}",
             "natm": len(atoms),
