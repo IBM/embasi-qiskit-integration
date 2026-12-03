@@ -27,7 +27,7 @@ from embasi_qiskit_integration.backends._siesta_df import (  # noqa: E402
     c2s_matrix,
     read_orb_gauss,
 )
-from embasi_qiskit_integration.backends.siesta import species_probe_atoms  # noqa: E402
+from embasi_qiskit_integration.backends import siesta as S  # noqa: E402
 
 # (species, n, l, zeta, polarisation, exponents, coefficients) in SIESTA's AO order.
 # O carries a semicore-like 1s before its 2s, which a sort by (l, zeta) would swap.
@@ -169,9 +169,14 @@ def test_mismatched_ao_table_is_refused(system, change, match):
         provider.jk(np.zeros((1, 1)))
 
 
-def test_species_probe_has_one_atom_per_species_and_tag():
-    atoms = Atoms("CuCuCOCu", positions=np.arange(15.0).reshape(5, 3), tags=[0, 0, 0, 0, 1])
-    probe = species_probe_atoms(atoms)
-    assert probe.get_chemical_symbols() == ["Cu", "C", "O", "Cu"]
-    assert probe.get_tags().tolist() == [0, 0, 0, 1]
-    assert np.all(np.diag(probe.cell) > 0)
+def test_gaussian_fit_calculator_skips_qcomp_eris(monkeypatch, tmp_path):
+    for element in ("H", "O"):
+        (tmp_path / f"{element}.psml").write_text("")
+    monkeypatch.setenv("SIESTA_PP_PATH", str(tmp_path))
+    cfg = SimpleNamespace(siesta_basis="DZP", siesta_mesh_cutoff=200.0)
+    calc = S.siesta_calculator(cfg, xc="PBE", require_asi=True, gaussian_fit=True)
+    fdf = calc.parameters["fdf_arguments"]
+    assert (fdf["QComp.Workflow"], fdf["QComp.Protocol"]) == ("NOHF", "FILE")
+    assert not any(key.startswith("HFX.") for key in fdf)
+    with pytest.raises(ValueError, match="alternative"):
+        S.siesta_calculator(cfg, xc="PBE", require_asi=True, gaussian_fit=True, qcomp_eris=True)

@@ -6,9 +6,9 @@
 QCOMP's ``qcomp_setup_hfx`` reserves ``maxnhg**2`` ERI slots on every rank
 before it screens anything, which is ~1.9 TB for a 40-atom Cu cluster in DZP.
 Its stored integrals are 4-centre Coulomb integrals in the ``sphi`` basis, the
-spherical Gaussian fit of each NAO written to ``ORB.GAUSS.*`` by nao2gto.  That
-fit depends only on the species, so a one-atom-per-species QCOMP run supplies it
-cheaply.  This provider rebuilds ``sphi`` as contracted Cartesian shells in
+spherical Gaussian fit of each NAO written to ``ORB.GAUSS.*`` by nao2gto at
+species setup (9 significant digits).  ``QComp.Workflow NOHF`` writes the fits
+without ever reaching ``qcomp_setup_hfx``.  This provider rebuilds ``sphi`` as contracted Cartesian shells in
 PySCF and serves :class:`~._siesta_qcomp.SiestaEriProvider`'s interface (``jk``
 and the active-space transforms) from a 3-index fit ``(pq|rs) ~ sum_L B_pq^L
 B_rs^L``.  The 3-index tensor scales as ``n_aux * n_ao**2``, not ``n_ao**4``.

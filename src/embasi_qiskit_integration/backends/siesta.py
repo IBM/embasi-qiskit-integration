@@ -35,8 +35,9 @@ and a real build):
 * **AO ERIs**, when built with ``SIESTA_WITH_QCOMP=ON`` (hybrid-XC/libint), via the
   NetCDF file read by :class:`~._siesta_qcomp.SiestaEriProvider`.  QCOMP reserves
   ``maxnhg**2`` ERI slots per rank, which rules out large clusters; with
-  ``siesta_eri="df"`` only a one-atom-per-species QCOMP run supplies the Gaussian fit
-  and :class:`~._siesta_df.SiestaDFEriProvider` density-fits the ERIs in it.
+  ``siesta_eri="df"`` the runs use ``QComp.Workflow NOHF``, which writes nao2gto's
+  Gaussian fit (``initatom``) but never calls ``qcomp_setup_hfx``, and
+  :class:`~._siesta_df.SiestaDFEriProvider` density-fits the ERIs in that fit.
 
 The backend declares ``hcore``/``energy_elec``/``eri``/``exact_exchange``/
 ``arbitrary_dm_veff``.  The A-fragment footing is the supersystem frame:
@@ -80,7 +81,7 @@ from typing import Any
 
 import numpy as np
 
-from embasi_qiskit_integration.backends._siesta_df import ORB_GAUSS_GLOB, SiestaDFEriProvider
+from embasi_qiskit_integration.backends._siesta_df import SiestaDFEriProvider
 from embasi_qiskit_integration.backends._siesta_qcomp import QCOMP_ERI_NAME, SiestaEriProvider
 from embasi_qiskit_integration.backends.callback import CallbackIntegrals, LayerEvaluator
 from embasi_qiskit_integration.backends.registry import QMBackend, register_backend
@@ -391,6 +392,15 @@ _QCOMP_FDF: dict[str, Any] = {
     "HFX.Omega": 1.0e-8,
 }
 
+#: ``NOHF`` sets ``gtos_wanted`` (``ORB.GAUSS.*`` from ``initatom``) without
+#: ``eris_wanted``, so ``siesta_forces`` skips ``qcomp_setup_hfx``.  FILE needs an
+#: address to pass QCOMP's consistency check; nothing is written to it.
+_QCOMP_FIT_FDF: dict[str, Any] = {
+    "QComp.Workflow": "NOHF",
+    "QComp.Protocol": "FILE",
+    "QComp.DataAddress": QCOMP_ERI_NAME,
+}
+
 
 def siesta_calculator(
     cfg: Any,
@@ -400,6 +410,7 @@ def siesta_calculator(
     max_scf_cycles: int | None = None,
     require_asi: bool = False,
     qcomp_eris: bool = False,
+    gaussian_fit: bool = False,
 ) -> Any:
     """ASE's ``Siesta`` calculator for one ASI-driven embedding level.
 
@@ -422,6 +433,8 @@ def siesta_calculator(
     keeps the file independent of the current density (so even the zero-density
     reference evaluation stores all integrals); the tolerance filters only tiny
     values.  The file is read by :class:`~._siesta_qcomp.SiestaEriProvider`.
+    ``gaussian_fit`` instead writes only the ``ORB.GAUSS.*`` fits, for
+    :class:`~._siesta_df.SiestaDFEriProvider`.
     """
     from ase.calculators.siesta import Siesta
 
@@ -455,8 +468,12 @@ def siesta_calculator(
     }
     if max_scf_cycles is not None:
         fdf_arguments["MaxSCFIterations"] = int(max_scf_cycles)
+    if qcomp_eris and gaussian_fit:
+        raise ValueError("qcomp_eris and gaussian_fit are alternative QCOMP workflows")
     if qcomp_eris:
         fdf_arguments.update(_QCOMP_FDF)
+    elif gaussian_fit:
+        fdf_arguments.update(_QCOMP_FIT_FDF)
     # TODO(embasi-siesta-shim): drop the dynamic subclass once EmbASI calls
     # write_input directly; the class name must stay "Siesta" for its adapter
     # dispatch, and the method must live on the class so deepcopy rebinds it.
@@ -615,63 +632,6 @@ def probe_basis_asi(
         except OSError:
             pass
     return n_basis, basis_atoms
-
-
-def species_probe_atoms(atoms: Any, spacing: float = 6.0) -> Any:
-    """One atom per SIESTA species (symbol and tag), on a line ``spacing`` Angstrom apart."""
-    from ase import Atoms
-
-    species = list(dict.fromkeys(zip(atoms.get_chemical_symbols(), atoms.get_tags().tolist())))
-    probe = Atoms(
-        [symbol for symbol, _tag in species],
-        positions=[(spacing * i, 0.0, 0.0) for i in range(len(species))],
-        tags=[tag for _symbol, tag in species],
-    )
-    ensure_vacuum_cell(probe)
-    return probe
-
-
-def probe_gaussian_basis(
-    atoms: Any, calc: Any, *, directory: str | Path, lib_path: str | None = None
-) -> Path:
-    """Have nao2gto write each species' ``ORB.GAUSS.*`` from a one-atom-per-species run.
-
-    The fits depend only on species, basis and pseudopotential, so this tiny
-    QCOMP run supplies the density-fitted provider without QCOMP's
-    ``maxnhg**2`` ERI reservation on the full system.  Same one-step ASI
-    lifecycle as :func:`probe_basis_asi`.
-    """
-    lib_path = lib_path or require_asi_support()
-    from asi4py.asecalc import ASI_ASE_calculator
-
-    work = Path(directory)
-    work.mkdir(parents=True, exist_ok=True)
-    for stale in work.glob(ORB_GAUSS_GLOB):
-        stale.unlink()
-    probe = copy.deepcopy(calc)
-    probe.directory = "."
-    probe.parameters["fdf_arguments"] = {
-        **probe.parameters.get("fdf_arguments", {}),
-        **_QCOMP_FDF,
-        "MaxSCFIterations": 1,
-        "SCFMustConverge": False,
-    }
-
-    def write_input(asi: Any) -> None:
-        probe.write_inputfiles(asi.atoms, properties=["energy"])
-
-    probe_atoms = species_probe_atoms(atoms)
-    asi_calc = ASI_ASE_calculator(lib_path, write_input, None, probe_atoms, work_dir=str(work))
-    try:
-        asi_calc.get_potential_energy()
-    finally:
-        asi_calc.close()
-    if not any(work.glob(ORB_GAUSS_GLOB)):
-        raise RuntimeError(
-            f"the species probe in {work} wrote no {ORB_GAUSS_GLOB}; the SIESTA build "
-            "needs SIESTA_WITH_QCOMP=ON (nao2gto)"
-        )
-    return work
 
 
 @functools.lru_cache(maxsize=None)
@@ -940,6 +900,7 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
         max_scf_cycles=getattr(cfg, "scf_max_cycle", None),
         require_asi=True,
         qcomp_eris=eri_mode == "qcomp",
+        gaussian_fit=eri_mode == "df",
     )
     # Placeholder for EmbASI's A_HL layer; the WF path never runs it.
     calc_hl = siesta_calculator(
@@ -957,14 +918,11 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
     orb_indx = workdir / "eval_ll" / "siesta.ORB_INDX"
     eri_provider: SiestaEriProvider | SiestaDFEriProvider
     if eri_mode == "df":
-        # The low-level runs skip QCOMP; the AO table is read from their .ORB_INDX
-        # on first use, once a run has written it.
-        gauss_dir = probe_gaussian_basis(
-            atoms, calc_ll, directory=workdir / "gauss_probe", lib_path=lib_path
-        )
+        # Both the fits and the AO table are written by the low-level runs and
+        # read on first use, once a run has written them.
         eri_provider = SiestaDFEriProvider(
             atoms,
-            gauss_dir=gauss_dir,
+            gauss_dir=workdir / "eval_ll",
             orbitals=lambda: _checked_orbitals(orb_indx, n_basis, basis_atoms),
             n_ao=n_basis,
             auxbasis=getattr(cfg, "siesta_df_auxbasis", None),
