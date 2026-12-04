@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import numpy as np
 
@@ -278,7 +279,7 @@ def natural_occupations(rdm1: np.ndarray) -> list[float] | None:
     try:
         eigenvalues = np.linalg.eigvalsh(rdm1)
         return sorted(eigenvalues.tolist(), reverse=True)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
 

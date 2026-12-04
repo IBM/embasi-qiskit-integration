@@ -558,7 +558,7 @@ def build_selector(
             projector_label=projector_label,
             is_correlation=is_correlation,
             # Read with a default so drivers/settings predating the guard still work.
-            min_marginal=getattr(cfg, "correlation_min_marginal", 0.01),
+            min_marginal=getattr(cfg, "correlation_min_marginal", 0.01),  # noqa: B008
         ):
             if is_correlation:
                 if spin:
@@ -740,6 +740,12 @@ class EmbeddingWorkflow(BaseSettings):
     # more diffuse NAOs; 0.1 eV is the ASE/SIESTA default, 0.01-0.05 eV is a
     # tighter near-limit setting.
     siesta_energy_shift: float = 0.1
+    # --qm_code siesta only: where the AO ERIs come from.  "qcomp" reads QCOMP's
+    # stored 4-index file; "df" density-fits them in QCOMP's Gaussian fit basis,
+    # avoiding QCOMP's dense ERI reservation on large systems.  The DF auxiliary
+    # basis is PySCF's even-tempered default, "etb:<beta>", or a PySCF basis name.
+    siesta_eri: Literal["qcomp", "df"] = "qcomp"
+    siesta_df_auxbasis: str | None = None
     basis: str = "sto-3g"  # matches the EmbASI developers' example
     xc_ll: str = "PBE"
     # HF high level -> the WF-in-DFT path (the SQD integration this package is
@@ -1649,12 +1655,16 @@ class EmbeddingWorkflow(BaseSettings):
                     mixing_desc = f"diis(n={len(diis_residuals)}){per}"
                 else:
                     mixing_desc = f"mix_alpha={self.mix_alpha} (DIIS bootstrap/fallback)"
-            if extrapolated is None and prev_fed is not None and self.mix_alpha != 1.0:
-                # Linear mixing: DIIS's bootstrap cycle (< 2 vectors), its singular-subspace
-                # fallback, and --diis=False.  `prev_fed` carries the previous cycle's vector
-                # shape, so only mix when the two agree.
-                if np.asarray(prev_fed).shape == np.asarray(vec_fed).shape:
-                    vec_fed = self.mix_alpha * vec_fed + (1.0 - self.mix_alpha) * prev_fed
+            # Linear mixing: DIIS's bootstrap cycle (< 2 vectors), its singular-subspace
+            # fallback, and --diis=False.  `prev_fed` carries the previous cycle's vector
+            # shape, so only mix when the two agree.
+            if (
+                extrapolated is None
+                and prev_fed is not None
+                and self.mix_alpha != 1.0
+                and np.asarray(prev_fed).shape == np.asarray(vec_fed).shape
+            ):
+                vec_fed = self.mix_alpha * vec_fed + (1.0 - self.mix_alpha) * prev_fed
             prev_fed = vec_fed
             # Unstack: `fed` stays the spin-summed total (the |Δ| diagnostic and the
             # restricted path read it), `fed_split` the mixed channels.
@@ -1709,8 +1719,8 @@ class EmbeddingWorkflow(BaseSettings):
 
         try:
             from embasi_qiskit_integration.diagnostics_csv import (
-                build_diagnostics_row,
                 append_diagnostics_row,
+                build_diagnostics_row,
             )
 
             row = build_diagnostics_row(
@@ -1732,7 +1742,7 @@ class EmbeddingWorkflow(BaseSettings):
             row["max_delta_gamma_A"] = max_delta_gamma_a
 
             append_diagnostics_row(self.diagnostics_csv, row)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             log(f"   [diagnostics] skipped cycle {cycle + 1}: {type(exc).__name__}: {exc}")
 
     @staticmethod

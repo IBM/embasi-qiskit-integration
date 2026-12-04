@@ -539,7 +539,7 @@ def _build_parallel(
             position = futures[future]
             try:
                 results[position] = future.result()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 # One dead worker breaks the pool, failing every pending chunk with
                 # BrokenProcessPool -- not just the chunk that crashed.
                 failed[position] = exc
@@ -608,7 +608,7 @@ def _run_isolated(jobs: dict, workers: int) -> dict:
         for future in as_completed(futures):
             try:
                 outcome[futures[future]] = (True, future.result())
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 outcome[futures[future]] = (False, exc)
     return outcome
 

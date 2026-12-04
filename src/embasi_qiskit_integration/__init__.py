@@ -8,7 +8,7 @@ from embasi_qiskit_integration._openmp import preload_torch_openmp as _preload_t
 # Must run before anything imports qiskit-aer (see _openmp.py).
 _preload_torch_openmp()
 
-from embasi_qiskit_integration.contract import (  # noqa: E402
+from embasi_qiskit_integration.contract import (
     EmbeddedHamiltonian,
     SolverResult,
 )

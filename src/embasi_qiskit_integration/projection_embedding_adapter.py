@@ -355,7 +355,7 @@ def projection_energy_from_state(
     solver_energy: float,
     rdm1_ao: np.ndarray,
     rdm1_ao_spin: tuple[np.ndarray, np.ndarray] | None = None,
-) -> "ProjectionEnergy":
+) -> ProjectionEnergy:
     """Assemble paper Eq. 8 from an :meth:`ProjectionEmbeddingAdapter.export_state`
     snapshot, with no live EmbASI.
 
@@ -971,7 +971,7 @@ class ProjectionEmbeddingAdapter:
         # partition does.
         try:
             n_a = float(np.einsum("ij,ji->", self._dm_a_arr, np.asarray(self.ints.overlap())))
-            fingerprint["a_nelec"] = int(round(n_a))
+            fingerprint["a_nelec"] = round(n_a)
         except (AttributeError, ValueError):
             # Before `run_low_level` there is no density to measure; a fingerprint taken
             # then simply omits the field, and two such fingerprints still compare equal.
@@ -3461,7 +3461,7 @@ class ProjectionEmbeddingAdapter:
             raise ValueError(
                 "no per-spin embedded Fock available; build_orbitals_spin needs an "
                 "unrestricted run_low_level() against an EmbASI that returns a spin "
-                "axis (adapter unrestricted=%r)" % (self.unrestricted,)
+                f"axis (adapter unrestricted={self.unrestricted!r})"
             )
         if use_relaxed and self._fock_relaxed_spin is None:
             raise ValueError(

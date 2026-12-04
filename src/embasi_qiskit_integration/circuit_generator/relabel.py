@@ -20,6 +20,7 @@ import functools
 import hashlib
 import importlib.metadata
 import importlib.util
+import itertools
 import json
 import tempfile
 import time
@@ -179,7 +180,7 @@ def _gather_excitations(dag: Any) -> tuple[list[tuple[int, ...]], int]:
         global_modes = [dag.find_bit(qubit).index for qubit in node.qargs]
         modes = hamil.get_modes()
         boundaries = list(hamil.get_boundaries())
-        for start, stop in zip(boundaries, boundaries[1:], strict=False):
+        for start, stop in itertools.pairwise(boundaries):
             gathered.append(tuple(int(global_modes[m]) for m in modes[start:stop]))
     return gathered, dag.num_qubits()
 
@@ -408,7 +409,7 @@ def _solve_cpsat(
     status = solver.solve(model)
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return None, None
-    return [int(solver.value(v)) for v in y], int(round(solver.objective_value))
+    return [int(solver.value(v)) for v in y], round(solver.objective_value)
 
 
 # ----- the caching pass ------------------------------------------------------------ #

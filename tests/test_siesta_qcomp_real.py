@@ -26,26 +26,27 @@ import pytest
 _OPT_IN = os.environ.get("SIESTA_QCOMP_REAL") == "1" and not bool(os.environ.get("CI"))
 if _OPT_IN:
     pyscf_fci = pytest.importorskip("pyscf.fci")
-    from embasi.embedding import ProjectionEmbedding  # noqa: E402
-    from embasi_qiskit_integration.backends._embasi_compat import (  # noqa: E402
+    from embasi.embedding import ProjectionEmbedding
+
+    from embasi_qiskit_integration.backends._embasi_compat import (
         install_siesta_adapter,
         prepare_projection_embedding,
     )
 else:
     pyscf_fci = None
 
-from ase.build import molecule  # noqa: E402
+from ase.build import molecule
 
-from embasi_qiskit_integration.backends import siesta as S  # noqa: E402
-from embasi_qiskit_integration.backends.base import (  # noqa: E402
+from embasi_qiskit_integration.backends import siesta as S
+from embasi_qiskit_integration.backends.base import (
     CAP_ARBITRARY_DM_VEFF,
     CAP_ERI,
     CAP_EXACT_EXCHANGE,
 )
-from embasi_qiskit_integration.projection_embedding_adapter import (  # noqa: E402
+from embasi_qiskit_integration.projection_embedding_adapter import (
     ProjectionEmbeddingAdapter,
 )
-from embasi_qiskit_integration.solvers import FCISolver  # noqa: E402
+from embasi_qiskit_integration.solvers import FCISolver
 
 pytestmark = [
     pytest.mark.siesta_real,

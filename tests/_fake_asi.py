@@ -40,7 +40,7 @@ def _scalapack_symbols() -> list[str]:
     from scalapack4py import func_argtypes
 
     source = inspect.getsource(func_argtypes)
-    keys = re.findall(r'^\s*"([a-z0-9]+)"\s*:\s*\(', source, re.M)
+    keys = re.findall(r'^\s*"([a-z0-9]+)"\s*:\s*\(', source, re.MULTILINE)
     return sorted(set(keys) | set(_BLACS))
 
 

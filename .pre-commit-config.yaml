@@ -2,7 +2,7 @@
 # They mirror the checks in .github/workflows/ci.yml.
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.20
+    rev: v0.17.6
     hooks:
       # Lint (and auto-fix what it safely can).  `scripts/` is excluded to match CI:
       # they are throwaway drivers, not shipped code.

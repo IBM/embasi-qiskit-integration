@@ -25,7 +25,7 @@ import pytest
 from embasi_qiskit_integration.backends import siesta as S
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _fake_asi  # noqa: E402
+import _fake_asi
 
 
 def _skip_reason() -> str | None:
@@ -36,7 +36,7 @@ def _skip_reason() -> str | None:
         return f"asi4py {'.'.join(map(str, version))} has no SIESTA flavour 3"
     try:
         import embasi  # noqa: F401
-    except Exception as exc:  # EmbASI imports mpi4py, which may lack a runtime
+    except Exception as exc:  # noqa: BLE001  # EmbASI imports mpi4py, which may lack a runtime
         return f"EmbASI unavailable: {exc}"
     return None
 
@@ -49,7 +49,7 @@ pytestmark = pytest.mark.skipif(_SKIP is not None, reason=_SKIP or "")
 def fake_asi_lib(tmp_path_factory: pytest.TempPathFactory) -> str:
     try:
         library = _fake_asi.build_fake_asi_library(tmp_path_factory.mktemp("fake_asi"))
-    except Exception as exc:  # compiler missing/broken
+    except Exception as exc:  # noqa: BLE001  # compiler missing/broken
         pytest.skip(f"cannot compile the fake ASI library: {exc}")
     if library is None:
         pytest.skip("no C compiler for the fake ASI library")
@@ -78,17 +78,17 @@ def siesta_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_asi_lib: st
 
 
 def make_cfg(tmp_path: Path, **overrides):
-    values = dict(
-        xc_ll="PBE",
-        xc_hl="HF",  # WF-in-DFT (the SIESTA backend is WF-only)
-        basis="sto-3g",
-        spin=0,
-        unrestricted=False,
-        scf_max_cycle=1,
-        siesta_basis="DZP",
-        siesta_mesh_cutoff=200.0,
-        siesta_workdir=str(tmp_path / "work"),
-    )
+    values = {
+        "xc_ll": "PBE",
+        "xc_hl": "HF",  # WF-in-DFT (the SIESTA backend is WF-only)
+        "basis": "sto-3g",
+        "spin": 0,
+        "unrestricted": False,
+        "scf_max_cycle": 1,
+        "siesta_basis": "DZP",
+        "siesta_mesh_cutoff": 200.0,
+        "siesta_workdir": str(tmp_path / "work"),
+    }
     values.update(overrides)
     return SimpleNamespace(**values)
 
@@ -184,8 +184,9 @@ def test_calculator_writes_single_dm_use_save_false_and_pseudos(siesta_env, tmp_
 # Hamiltonian-component extraction (last H = total, or upstream K/V/H exports).
 def _fake_extract(siesta_env, monkeypatch, tmp_path, *, dm_in=None, **env):
     """Run one fake SIESTA ASI cycle and return (adapter output, layer stand-in)."""
-    from asi4py.pyasi import ASIlib
     from ase.build import molecule
+    from asi4py.pyasi import ASIlib
+
     from embasi_qiskit_integration.backends._embasi_compat import SiestaAdapter
 
     for key, value in {"FAKE_HAM_CALLS": "3", **env}.items():
@@ -382,6 +383,7 @@ def test_wf_route_refuses_relax_hf(siesta_env, tmp_path):
 
 def test_layer_evaluator_primes_nonscf_layer(siesta_env, tmp_path):
     from ase.build import molecule
+
     from embasi_qiskit_integration.backends.callback import LayerEvaluator
 
     atoms = molecule("H2O")
@@ -398,6 +400,7 @@ def test_layer_evaluator_primes_nonscf_layer(siesta_env, tmp_path):
 def test_prepare_projection_embedding_primes_ab_ll(siesta_env, tmp_path):
     from ase.build import molecule
     from embasi.atoms_embedding_asi import AtomsEmbed
+
     from embasi_qiskit_integration.backends._embasi_compat import prepare_projection_embedding
 
     atoms = molecule("H2O")

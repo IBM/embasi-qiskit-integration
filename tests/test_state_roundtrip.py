@@ -36,16 +36,14 @@ import pytest
 
 pyscf = pytest.importorskip("pyscf")
 
-from embasi_qiskit_integration.embedding import seed_for_cycle  # noqa:E402
-
-from test_outer_loop import (  # noqa:E402
-    _build_adapter,
-    _FeedbackMockEmbedding,
-)
-
-from embasi_qiskit_integration.projection_embedding_adapter import (  # noqa:E402
+from embasi_qiskit_integration.embedding import seed_for_cycle
+from embasi_qiskit_integration.projection_embedding_adapter import (
     ProjectionEmbeddingAdapter,
     PySCFIntegrals,
+)
+from test_outer_loop import (
+    _build_adapter,
+    _FeedbackMockEmbedding,
 )
 
 

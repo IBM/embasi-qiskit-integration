@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from conftest import require_module
-
 from embasi_qiskit_integration.molecule import geometry
 
 # Methanol from standard internal coordinates: r(C-O)=1.427, r(O-H)=0.956,

@@ -43,8 +43,8 @@ def _adjacency(coupling_map: Any) -> dict[int, list[int]]:
     for u, v in coupling_map.get_edges():
         adjacency.setdefault(int(u), []).append(int(v))
         adjacency.setdefault(int(v), []).append(int(u))
-    for node in adjacency:
-        adjacency[node] = sorted(set(adjacency[node]))
+    for node, neighbours in adjacency.items():
+        adjacency[node] = sorted(set(neighbours))
     return adjacency
 
 
@@ -170,14 +170,14 @@ def get_modified_coupling_map(
     pruned = deepcopy(coupling_map)
     pruned.make_symmetric()
 
-    bad_qubit_set = set(int(q) for q in bad_qubits)
+    bad_qubit_set = {int(q) for q in bad_qubits}
     edges = [
         edge
         for edge in pruned.get_edges()
         if edge[0] not in bad_qubit_set and edge[1] not in bad_qubit_set
     ]
     if bad_edges:
-        excluded = set(tuple(e) for e in bad_edges)
+        excluded = {tuple(e) for e in bad_edges}
         edges = [
             edge for edge in edges if tuple(edge) not in excluded and edge[::-1] not in excluded
         ]

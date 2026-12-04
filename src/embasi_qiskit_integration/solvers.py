@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
+
 from embasi_qiskit_integration._versions import collect_versions
 
 # Only probes importability (find_spec) -- pulls in neither pyomo nor
