@@ -23,3 +23,18 @@ index 380e1218f..766a9b65d 100644
        end subroutine fft_gpfa_trigs_reset
        end module gpfa_fft
  
+diff --git a/Src/initatom.F b/Src/initatom.F
+index 75870f869..9a6cc7cca 100644
+--- a/Src/initatom.F
++++ b/Src/initatom.F
+@@ -198,6 +198,10 @@
+           write(6,'(a/)')
+      &      "initatom: Gaussian basis sets will be generated"
+           call add_citation("10.1016/j.cpc.2026.110086")
++          ! hfx_gtos is a module-level allocatable that survives ASI
++          ! re-initialization; free a stale allocation from a previous
++          ! ASI_init/ASI_run cycle before (re)populating it.
++          if ( allocated(hfx_gtos) ) deallocate(hfx_gtos)
+           allocate(hfx_gtos(ns))
+           call nao2gto_read_gto_options(nao2gto_options)
+           if ( hfx_wanted ) then
