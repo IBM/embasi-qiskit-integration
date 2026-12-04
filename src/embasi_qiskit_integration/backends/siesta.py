@@ -164,7 +164,7 @@ class SiestaOrbital:
     atom: int  # 0-based atom index
     species: str
     n: int
-    l: int  # noqa: E741 - the angular-momentum quantum number
+    l: int
     m: int
     zeta: int
     polarisation: bool
@@ -311,7 +311,7 @@ def probe_basis(atoms: Any, cfg: Any, *, directory: str | Path) -> list[SiestaOr
     probe.calc = calc
     try:
         probe.get_potential_energy()
-    except Exception:  # noqa: BLE001 - an unconverged 0-step run may still have written it
+    except Exception:  # noqa: BLE001, S110 - an unconverged 0-step run may still have written it
         pass
     hits = sorted(Path(directory).glob("*.ORB_INDX"))
     if not hits:
@@ -634,7 +634,7 @@ def probe_basis_asi(
     return n_basis, basis_atoms
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _valence_charge(element: str, pseudo_dir: str) -> float:
     """Pseudopotential valence charge (``z-pseudo``/``Z_valence``) for an element."""
     directory = Path(pseudo_dir)

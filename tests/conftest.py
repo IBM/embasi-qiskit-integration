@@ -93,7 +93,9 @@ def _statevector_aer_in_tests(request, monkeypatch: pytest.MonkeyPatch) -> None:
 def mpi_usable() -> bool:
     """Whether ``mpi4py`` loads an MPI library, probed in a subprocess: a failed load in
     this process leaves mpi4py's import hook raising on later imports (pyomo's, too)."""
-    probe = subprocess.run([sys.executable, "-c", "import mpi4py.MPI"], capture_output=True)
+    probe = subprocess.run(
+        [sys.executable, "-c", "import mpi4py.MPI"], check=False, capture_output=True
+    )
     return probe.returncode == 0
 
 

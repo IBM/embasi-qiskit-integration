@@ -43,14 +43,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from _qcomp_basis import ao_table, eri_value, hartree_matrix, parse_orbgauss, sphi_projection
 from embasi_qiskit_integration.backends._siesta_qcomp import SiestaEriProvider
 from embasi_qiskit_integration.backends.callback import CallbackIntegrals, Evaluation
 from embasi_qiskit_integration.backends.pyscf import PySCFIntegrals
 from embasi_qiskit_integration.projection_embedding_adapter import (
     ProjectionEmbeddingAdapter,
 )
-
-from _qcomp_basis import ao_table, eri_value, hartree_matrix, parse_orbgauss, sphi_projection
 
 h5py = pytest.importorskip("h5py")
 
@@ -207,7 +206,7 @@ class _StubLayer:
         self.hamiltonian_estat_plus_xc = estat_plus_xc
         self.no_scf = True
 
-    def run_noscf(self, dm_in=None):  # noqa: D401 - the adapter never needs it here
+    def run_noscf(self, dm_in=None):
         """No-op: the densities are supplied through ``construct_embedding_potential``."""
 
 

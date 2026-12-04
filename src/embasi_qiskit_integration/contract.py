@@ -16,7 +16,6 @@ shapes/hermiticity via model validators.
 from __future__ import annotations
 
 import warnings
-
 from typing import Any
 
 import numpy as np

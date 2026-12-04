@@ -795,7 +795,7 @@ def test_apc_concentric_ranks_occupied_and_virtual_together():
         ProjectionEmbeddingAdapter,
     )
 
-    coeff, s, fock, frag, n_occ, d0, d1 = _cl_system(seed=17)
+    coeff, s, fock, frag, n_occ, _d0, _d1 = _cl_system(seed=17)
 
     class _Stub(ProjectionEmbeddingAdapter):
         _s_arr = property(lambda self: s)
@@ -843,7 +843,7 @@ def test_apc_concentric_handles_non_square_subsystem_a_coeff():
         ProjectionEmbeddingAdapter,
     )
 
-    coeff, s, fock, frag, n_occ, d0, d1 = _cl_system(seed=17)
+    coeff, _s, fock, frag, n_occ, _d0, _d1 = _cl_system(seed=17)
     nao = coeff.shape[0]
     n_env = 2
     big_s = np.eye(nao + n_env)

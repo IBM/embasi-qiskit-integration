@@ -64,7 +64,7 @@ def _multirank_launch_works() -> bool:
             timeout=60,
             check=False,
         )
-    except Exception:  # pragma: no cover - any launcher failure means "unavailable"
+    except Exception:  # noqa: BLE001  # pragma: no cover - any launcher failure means "unavailable"
         return False
     # Two ranks in one communicator print "2" twice; a singleton launch prints "1" twice.
     return proc.returncode == 0 and [ln.strip() for ln in proc.stdout.split()] == ["2", "2"]

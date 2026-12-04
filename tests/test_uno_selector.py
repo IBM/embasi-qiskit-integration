@@ -392,6 +392,7 @@ def test_spin_penalty_applies_on_the_spin_dependent_path():
     """A small CI space is diagonalised directly by PySCF's pspace, bypassing contract_2e; the
     penalised UHF solver must still see the penalty (regression: it once matched plain direct_uhf)."""
     from pyscf import fci
+
     from embasi_qiskit_integration.solvers import _spin_penalised_uhf
 
     base = _hund_model()

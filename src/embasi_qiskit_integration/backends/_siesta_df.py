@@ -40,7 +40,7 @@ class GaussianShell:
 
     element: str
     n: int
-    l: int  # noqa: E741 - the angular-momentum quantum number
+    l: int
     zeta: int
     exponents: tuple[float, ...]
     coefficients: tuple[float, ...]

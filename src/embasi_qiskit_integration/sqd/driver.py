@@ -371,7 +371,7 @@ def run_sqd(
     spin_square: float | None = None
     try:
         spin_square = float(result.sci_state.spin_square())
-    except Exception:  # pragma: no cover - diagnostic only, never fatal
+    except Exception:  # noqa: BLE001  # pragma: no cover - diagnostic only, never fatal
         spin_square = None
 
     energy = float(result.energy) + ham.e_core
@@ -396,7 +396,7 @@ def run_sqd(
                 nelec=state.nelec,
             )
         pair = np.asarray(state.rdm(rank=1, spin_summed=False), dtype=float)
-    except Exception:  # pragma: no cover - state without a spin-resolved 1-RDM
+    except Exception:  # noqa: BLE001  # pragma: no cover - state without a spin-resolved 1-RDM
         pair = None
     if pair is not None and pair.shape == (2, norb, norb):
         # The pair and the spin-summed RDM are built from the same SCI state;
@@ -417,7 +417,7 @@ def run_sqd(
     final_sqd_subspace_dimension: int | None = None
     try:
         final_sqd_subspace_dimension = int(result.sci_state.amplitudes.size)
-    except Exception:  # pragma: no cover - diagnostic only, never fatal
+    except Exception:  # noqa: BLE001, S110  # pragma: no cover - diagnostic only, never fatal
         pass
     # Note: there is no "number of recovered determinants" field exposed by
     # qiskit-addon-sqd.configuration_recovery or SCIResult/SCIState (configuration
