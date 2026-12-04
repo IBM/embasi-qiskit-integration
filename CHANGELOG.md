@@ -26,6 +26,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   and CP-SAT).
 
 ### Added
+- torch-sci's multi-GPU machinery is used automatically: when no device choice is
+  given, the SQD solve selects all visible CUDA devices through torch-sci's
+  batch-parallel `devices=` dispatch. New `--torch_sci_devices` and
+  `--torch_sci_distributed` options on both the embedding workflow and the `solve`
+  CLI; contradictory selections are rejected. The workflow refuses an externally
+  launched `distributed=` group (torchrun/srun, `WORLD_SIZE` > 1), which needs every
+  launcher rank inside the solve.
 - Native SIESTA toolchain builder (`scripts/build_siesta_toolchain.sh`) for
   Linux hosts without root, MPI or the math libraries: OpenMPI, OpenBLAS,
   ScaLAPACK, FFTW and (when needed) zlib from pinned, checksum-verified sources
@@ -202,6 +209,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   kept as a reference placeholder for the deferred LUCJ ansatz.
 
 ### Fixed
+- **SQD under MPI:** the rank-0 solve broadcast no longer collides with
+  `qiskit-addon-sqd`'s automatic MPI mode. The addon detects the launch environment
+  and runs `diagonalize_fermionic_hamiltonian` as a `COMM_WORLD` SPMD collective;
+  with the solve performed on rank 0 only, its first internal CI-batch broadcast was
+  consumed by rank 1's waiting result broadcast, so rank 1 received a list of
+  CI-string batches and the workflow failed with
+  `'list' object has no attribute 'energy'`. `run_sqd` now forces the addon's process
+  group back to its single-process default, and `tests/test_mpi.py` covers the
+  two-rank SQD broadcast. torch-sci's two parallelism modes are handled explicitly:
+  `devices=` (batch-parallel multi-GPU workers) and self-spawned `distributed=`
+  (distributed state-vector ranks over NCCL/gloo) create their processes inside the
+  solve, so the MPI environment variables the addon's import-time detection probes
+  are hidden for that window — otherwise each spawned worker would inherit them and
+  hang trying to initialise mpi4py as a non-rank. An externally launched
+  `distributed=` (torchrun/srun with `WORLD_SIZE` > 1, or an initialized process
+  group) is collective across the launcher's ranks and therefore incompatible with
+  the rank-0-only workflow; `EmbeddingWorkflow` now rejects it with guidance instead
+  of hanging in `init_process_group`.
 - **Breaking (minor):** `compose_full_circuit`'s `add_measure_all` parameter is now
   called `measure`, matching `build_sqdrift_circuits(measure=...)` which controls the
   same choice at generation time. The package previously used two names for one

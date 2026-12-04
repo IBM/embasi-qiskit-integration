@@ -416,6 +416,29 @@ class SQDSolver(ActiveSpaceSolver):
         )
         return res
 
+    def requires_collective_launch(self) -> bool:
+        """True when this solver must run on every launcher-owned rank.
+
+        Only torch-sci's externally launched ``distributed=`` mode qualifies: it
+        joins an existing multi-rank ``torch.distributed`` group (``torchrun``/
+        ``srun`` with ``WORLD_SIZE`` > 1, or an already-initialized group), so
+        every one of those ranks has to enter the solve.  The embedding workflow
+        solves on rank 0 only, so it refuses this combination rather than
+        hanging in ``init_process_group``.  Self-spawned ``distributed=`` (one
+        rank per visible GPU inside this process) and ``devices=`` do not need
+        a collective launch.
+        """
+        if self.sci_solver != "torch_sci":
+            return False
+        from embasi_qiskit_integration.sqd.driver import (
+            _distributed_requested,
+            _torch_sci_external_distributed,
+        )
+
+        if not _distributed_requested(self.torch_sci_kwargs):
+            return False
+        return _torch_sci_external_distributed()
+
     def build_circuits(self, ham: EmbeddedHamiltonian) -> list:
         """Build the sampling circuits: bare ansatz + resolved initial state.
 

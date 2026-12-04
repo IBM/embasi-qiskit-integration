@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 
@@ -157,3 +159,160 @@ def test_sqd_without_the_reference_determinant_keeps_pyscfs_guess(nitrile_cas44)
     counts = {b: n for b, n in _full_space_counts(ham).items() if not b.endswith("0011")}
     res = run_sqd(ham, counts, seed=24, max_iterations=1)
     assert np.isfinite(res.energy)
+
+
+def test_force_single_process_sqd_resets_the_addon_mpi_group(monkeypatch):
+    """The rank-0-only solve must not leave the addon in SPMD mode.
+
+    Under ``mpirun -n 2`` the addon auto-detects MPI and runs its loop as a
+    ``COMM_WORLD`` collective; rank 1's waiting result broadcast then consumes
+    one of the addon's internal CI-batch broadcasts instead of the
+    ``SolverResult``.  The helper restores the addon's single-process default.
+    """
+    processes = pytest.importorskip("qiskit_addon_sqd.processes")
+    group = getattr(processes, "_ProcessGroup", None)
+    if group is None:
+        pytest.skip("this qiskit-addon-sqd exposes no MPI process-group state")
+    monkeypatch.setattr(
+        processes,
+        "_process_group",
+        group(mpi_enabled=True, mpi_comm=object(), process_index=0, process_count=2),
+    )
+
+    from embasi_qiskit_integration.sqd.driver import _force_single_process_sqd
+
+    _force_single_process_sqd()
+    assert processes.is_mpi_execution() is False
+
+
+def test_torch_sci_parallel_modes_select_the_env_hiding_path(monkeypatch):
+    import torch.distributed as dist
+
+    from embasi_qiskit_integration.sqd.driver import _torch_sci_spawns_workers
+
+    monkeypatch.setattr(dist, "is_available", lambda: True)
+    monkeypatch.setattr(dist, "is_initialized", lambda: False)
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+
+    # devices= (batch-parallel multi-GPU)
+    assert _torch_sci_spawns_workers("torch_sci", {"devices": ["cuda:0", "cuda:1"]})
+    assert not _torch_sci_spawns_workers("torch_sci", {"devices": ["cuda:0"]})
+    assert not _torch_sci_spawns_workers("torch_sci", {"device": "cuda:0"})
+    assert not _torch_sci_spawns_workers("torch_sci", None)
+    assert not _torch_sci_spawns_workers("qiskit_addon_sqd", {"devices": ["cuda:0", "cuda:1"]})
+
+    # distributed= (state-vector ranks) that torch-sci self-spawns
+    assert _torch_sci_spawns_workers("torch_sci", {"distributed": True})
+    assert _torch_sci_spawns_workers("torch_sci", {"distributed": {"world_size": 2}})
+    assert _torch_sci_spawns_workers("torch_sci", {"distributed": {}})
+
+    # ... but not under an external launcher or an existing process group
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    assert not _torch_sci_spawns_workers("torch_sci", {"distributed": True})
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+    monkeypatch.setattr(dist, "is_initialized", lambda: True)
+    monkeypatch.setattr(dist, "get_world_size", lambda: 2)
+    assert not _torch_sci_spawns_workers("torch_sci", {"distributed": True})
+
+
+def test_sqd_solver_flags_external_distributed_as_collective(monkeypatch):
+    import torch.distributed as dist
+
+    from embasi_qiskit_integration.solvers import SQDSolver
+
+    solver = SQDSolver(
+        object(),
+        optimize=False,
+        sci_solver="torch_sci",
+        torch_sci_kwargs={"distributed": True},
+    )
+    monkeypatch.setattr(dist, "is_available", lambda: True)
+    monkeypatch.setattr(dist, "is_initialized", lambda: False)
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+    assert not solver.requires_collective_launch()  # self-spawned, rank-0 local
+
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    assert solver.requires_collective_launch()  # launcher-owned ranks
+
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+    monkeypatch.setattr(dist, "is_initialized", lambda: True)
+    monkeypatch.setattr(dist, "get_world_size", lambda: 2)
+    assert solver.requires_collective_launch()  # pre-initialized group
+
+
+def test_workflow_rejects_a_collective_solver():
+    from embasi_qiskit_integration.embedding import EmbeddingWorkflow
+
+    class Collective:
+        def requires_collective_launch(self):
+            return True
+
+    workflow = EmbeddingWorkflow(_cli_parse_args=False)
+    with pytest.raises(RuntimeError, match="rank 0 only"):
+        workflow._solve(None, Collective(), rank=0, log=lambda message: None)
+
+
+def test_hidden_addon_mpi_env_restores_the_environment(monkeypatch):
+    from embasi_qiskit_integration.sqd.driver import _ADDON_MPI_ENV_VARS, _hidden_addon_mpi_env
+
+    for name in _ADDON_MPI_ENV_VARS:
+        monkeypatch.setenv(name, "2")
+    with _hidden_addon_mpi_env():
+        assert not any(name in os.environ for name in _ADDON_MPI_ENV_VARS)
+    assert all(os.environ[name] == "2" for name in _ADDON_MPI_ENV_VARS)
+
+
+def test_effective_torch_sci_kwargs_auto_uses_all_visible_cuda_gpus(monkeypatch):
+    """A multi-GPU node uses torch-sci's batch-parallel devices= by default."""
+    torch = pytest.importorskip("torch")
+
+    from embasi_qiskit_integration.sqd.driver import _effective_torch_sci_kwargs
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 3)
+    assert _effective_torch_sci_kwargs("torch_sci", None)["devices"] == [
+        "cuda:0",
+        "cuda:1",
+        "cuda:2",
+    ]
+    assert _effective_torch_sci_kwargs("torch_sci", {})["devices"] == ["cuda:0", "cuda:1", "cuda:2"]
+
+    # An explicit choice always wins.
+    assert _effective_torch_sci_kwargs("torch_sci", {"device": "cuda:1"}) == {"device": "cuda:1"}
+    assert _effective_torch_sci_kwargs("torch_sci", {"devices": ["cuda:1"]}) == {
+        "devices": ["cuda:1"]
+    }
+    assert _effective_torch_sci_kwargs("torch_sci", {"distributed": True}) == {"distributed": True}
+    assert _effective_torch_sci_kwargs("torch_sci", {"distributed": {}}) == {"distributed": {}}
+
+    # A single GPU (or CPU/MPS) keeps the existing one-device auto-detection.
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    assert _effective_torch_sci_kwargs("torch_sci", None) == {}
+    # Non-torch solvers are untouched.
+    assert _effective_torch_sci_kwargs("qiskit_addon_sqd", None) is None
+
+
+def test_solve_command_torch_sci_parallel_options():
+    from embasi_qiskit_integration.cli import SolveCommand
+
+    assert SolveCommand(
+        directory="/tmp/unused", torch_sci_devices=["cuda:0", "cuda:1"]
+    )._torch_sci_kwargs()["devices"] == ["cuda:0", "cuda:1"]
+    assert (
+        SolveCommand(directory="/tmp/unused", torch_sci_distributed=True)._torch_sci_kwargs()[
+            "distributed"
+        ]
+        is True
+    )
+    assert (
+        SolveCommand(directory="/tmp/unused", torch_sci_device="cuda:0")._torch_sci_kwargs()[
+            "device"
+        ]
+        == "cuda:0"
+    )
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        SolveCommand(
+            directory="/tmp/unused",
+            torch_sci_devices=["cuda:0"],
+            torch_sci_distributed=True,
+        )._check_torch_sci_parallelism()
