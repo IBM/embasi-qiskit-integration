@@ -16,6 +16,13 @@ git -C /path/to/siesta apply /path/to/embasi-qiskit-integration/scripts/patches/
 2. **`Src/fft.F`** — the same defect in `m_fft`'s `fft_trigs_reset`
    (`frsttime`/`OldMesh` were not reset), crashing the next `ASI_run` in
    `dhscf_init`/`poison`. Set `frsttime = .TRUE.` and `OldMesh = 0`.
+3. **`Src/initatom.F`** — `hfx_gtos` (nao2gto's per-species Gaussian fits) is
+   a module-level `allocatable, save` that `initatom` allocates whenever
+   `gtos_wanted` is set but nothing ever deallocates. The first `ASI_init`
+   with `QComp.Workflow NOHF` (the `siesta_eri="df"` path) leaves it
+   allocated, and the second `ASI_run`'s `initatom` aborts with "Attempting
+   to allocate already allocated variable 'hfx_gtos'". Deallocate a stale
+   allocation before re-populating.
 
 No modify-H / DFT-in-DFT patch is carried: the WF path uses `run_low_level`
 (AB_LL SCF, A_LL noscf, `LayerEvaluator`) and never runs an embedded `A_HL` SCF.
