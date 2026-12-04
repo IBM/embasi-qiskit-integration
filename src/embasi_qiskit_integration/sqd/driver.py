@@ -14,6 +14,9 @@ collected via the addon's ``callback`` hook and stored in ``diagnostics``.
 
 from __future__ import annotations
 
+import contextlib
+import os
+
 import numpy as np
 
 from embasi_qiskit_integration.circuit_run.spin_layout import (
@@ -226,6 +229,148 @@ def _normalise_rdm1_pair(pair: np.ndarray, nelec: tuple[int, int]) -> tuple[np.n
     return out[0], out[1]
 
 
+def _force_single_process_sqd() -> None:
+    """Reset qiskit-addon-sqd's MPI auto-detection to single-process.
+
+    The addon detects MPI from the launch environment at import time and runs
+    ``diagonalize_fermionic_hamiltonian`` as an SPMD collective over
+    ``MPI.COMM_WORLD`` (see ``qiskit_addon_sqd.processes.broadcast``).  This
+    workflow solves on rank 0 only and broadcasts the result, so the addon's
+    first internal broadcast would otherwise be consumed by rank 1's waiting
+    result broadcast: rank 1 receives a list of CI-string batches instead of a
+    :class:`SolverResult`, and the workflow fails at ``result.energy``.
+
+    The addon's own docs say a non-collective solver requires a single-process
+    caller, which is what the rank-0-only solve contract provides.  That covers
+    the built-in PySCF path and torch-sci: its ``devices=`` pool and
+    self-spawned ``distributed=`` state-vector ranks are created inside this
+    process, while an externally launched ``distributed=`` group needs the
+    launcher's ranks collectively and is rejected by the workflow (see
+    :meth:`~embasi_qiskit_integration.solvers.SQDSolver.requires_collective_launch`).
+    DICE launches its own ``mpirun`` (``mpirun_options``) and is unaffected.
+    SBD is MPI-based and cannot work with this solve contract in either mode,
+    so the guard does not remove a capability that existed here.
+    """
+    try:
+        from qiskit_addon_sqd import processes
+    except ImportError:  # pragma: no cover - qiskit-addon-sqd is a hard dependency
+        return
+    group = getattr(processes, "_ProcessGroup", None)
+    if group is None:  # pragma: no cover - private state removed upstream
+        return
+    processes._process_group = group()
+
+
+#: The environment variables ``qiskit_addon_sqd.processes._detect_mpi`` probes.
+_ADDON_MPI_ENV_VARS = (
+    "OMPI_COMM_WORLD_SIZE",  # OpenMPI
+    "PMI_SIZE",  # Intel MPI / MPICH
+    "SLURM_NTASKS",  # Slurm
+    "MPI_LOCALNRANKS",  # IBM Spectrum MPI
+)
+
+
+def _torch_sci_external_distributed() -> bool:
+    """Whether torch-sci's ``distributed=`` would run on launcher-owned ranks.
+
+    torch-sci chooses its in-process distributed path when the caller already
+    has a multi-rank ``torch.distributed`` group or launched under
+    ``torchrun``/``srun`` (``WORLD_SIZE`` > 1).  Only the remaining
+    (self-spawned) path creates processes inside this solve.
+    """
+    try:
+        if int(os.environ.get("WORLD_SIZE", "1") or 1) > 1:
+            return True
+    except ValueError:
+        pass
+    try:
+        import torch.distributed as dist
+    except ImportError:  # pragma: no cover - torch-sci implies torch
+        return False
+    return bool(dist.is_available() and dist.is_initialized() and dist.get_world_size() > 1)
+
+
+def _distributed_requested(torch_sci_kwargs: dict | None) -> bool:
+    """Whether ``torch_sci_kwargs`` asks for the distributed state-vector solve.
+
+    ``distributed={}`` is a valid request (auto world size), so truthiness alone
+    is not enough: only ``None`` and ``False`` disable it.
+    """
+    distributed = (torch_sci_kwargs or {}).get("distributed")
+    return distributed is not None and distributed is not False
+
+
+def _effective_torch_sci_kwargs(sci_solver: str, torch_sci_kwargs: dict | None) -> dict | None:
+    """Select all visible CUDA GPUs when the caller leaves the device on auto.
+
+    torch-sci's ``devices=`` machinery is batch-parallel across the listed
+    devices.  With no explicit ``device``/``devices`` and no ``distributed=``
+    request, a node exposing two or more CUDA GPUs should use all of them
+    rather than silently running on one.  An explicit choice always wins, and
+    a single-GPU (or CPU/MPS) machine keeps the existing one-device auto-detect
+    in :func:`resolve_sci_solver`.
+    """
+    if sci_solver != "torch_sci":
+        return torch_sci_kwargs
+    effective = dict(torch_sci_kwargs or {})
+    if effective.get("device") is not None or effective.get("devices") is not None:
+        return effective
+    if _distributed_requested(effective):
+        return effective
+    try:
+        import torch
+
+        count = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    except Exception:  # noqa: BLE001 - optional probe; resolve_sci_solver reports a bad torch
+        return effective
+    if count >= 2:
+        effective["devices"] = [f"cuda:{index}" for index in range(count)]
+    return effective
+
+
+def _torch_sci_spawns_workers(sci_solver: str, torch_sci_kwargs: dict | None) -> bool:
+    """Whether this solve starts torch-sci processes inside this call.
+
+    Two mechanisms qualify: ``devices=`` with more than one entry (batch-parallel
+    multi-GPU workers) and ``distributed=`` when torch-sci has to self-spawn its
+    state-vector ranks.  A single ``device``/one-entry ``devices`` runs
+    in-process, and an externally launched ``distributed=`` group runs on the
+    launcher's existing ranks (see :func:`_torch_sci_external_distributed`), so
+    neither spawns here.
+    """
+    if sci_solver != "torch_sci":
+        return False
+    kwargs = torch_sci_kwargs or {}
+    devices = kwargs.get("devices")
+    if devices is not None and len(devices) > 1:
+        return True
+    if not _distributed_requested(kwargs):
+        return False
+    return not _torch_sci_external_distributed()
+
+
+@contextlib.contextmanager
+def _hidden_addon_mpi_env():
+    """Hide the MPI environment that the addon's import-time detection probes.
+
+    Both spawned mechanisms hit this: the ``devices=`` multi-GPU pool and the
+    self-spawned ``distributed=`` state-vector ranks.  Each is built from
+    ``multiprocessing`` "spawn" workers, and each worker re-imports torch-sci's
+    adapter, which imports ``qiskit_addon_sqd.fermion`` ->
+    ``qiskit_addon_sqd.processes``.  A worker inherits the MPI environment but
+    is not an MPI rank, so the addon's detection would make it initialize
+    mpi4py at import and the worker hangs (or aborts) before it is ever ready.
+    The parent already holds a live communicator and the solve issues no MPI
+    calls after :func:`_force_single_process_sqd`, so hiding the variables for
+    the spawn window is safe and keeps the workers single-process.
+    """
+    saved = {name: os.environ.pop(name) for name in _ADDON_MPI_ENV_VARS if name in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
+
+
 def run_sqd(
     ham: EmbeddedHamiltonian,
     counts: dict[str, int],
@@ -290,7 +435,23 @@ def run_sqd(
         and diagnostics (per-iteration energies, subspace stats, settings).
     """
     from qiskit.primitives import BitArray
-    from qiskit_addon_sqd.fermion import diagonalize_fermionic_hamiltonian
+
+    # Import with the MPI env hidden: the addon runs its detection at import
+    # time, and initialising mpi4py here as a non-rank (under torchrun, or a
+    # Slurm allocation that exports SLURM_NTASKS) can hang before the guard
+    # below runs.  Under a real MPI launch mpi4py is already initialised, so
+    # hiding the variables only affects the detection, not the live group.
+    with _hidden_addon_mpi_env():
+        from qiskit_addon_sqd.fermion import diagonalize_fermionic_hamiltonian
+
+    # Rank-0-only by contract: stop the addon's COMM_WORLD SPMD collectives
+    # from consuming the caller's result broadcast (see the helper).
+    _force_single_process_sqd()
+
+    # Use all visible CUDA GPUs when the caller left device selection on auto.
+    # Resolve before resolve_sci_solver() and the spawn guard so both see the
+    # effective devices list.
+    torch_sci_kwargs = _effective_torch_sci_kwargs(sci_solver, torch_sci_kwargs)
 
     na, nb = ham.nelec
     if symmetrize_spin is None:
@@ -352,21 +513,29 @@ def run_sqd(
     if include_configurations is not None:
         extra["include_configurations"] = include_configurations
 
-    result = diagonalize_fermionic_hamiltonian(
-        ham.h1,
-        ham.h2,
-        bit_array,
-        samples_per_batch=samples_per_batch,
-        norb=norb,
-        nelec=ham.nelec,
-        num_batches=num_batches,
-        max_iterations=max_iterations,
-        symmetrize_spin=symmetrize_spin,
-        sci_solver=solver_callable,
-        callback=_callback,
-        seed=rng,
-        **extra,
+    # torch-sci's multi-GPU workers are spawned inside this call; hide the MPI
+    # env they would otherwise inherit and misread as "this process is a rank".
+    spawn_env = (
+        _hidden_addon_mpi_env()
+        if _torch_sci_spawns_workers(sci_solver, torch_sci_kwargs)
+        else contextlib.nullcontext()
     )
+    with spawn_env:
+        result = diagonalize_fermionic_hamiltonian(
+            ham.h1,
+            ham.h2,
+            bit_array,
+            samples_per_batch=samples_per_batch,
+            norb=norb,
+            nelec=ham.nelec,
+            num_batches=num_batches,
+            max_iterations=max_iterations,
+            symmetrize_spin=symmetrize_spin,
+            sci_solver=solver_callable,
+            callback=_callback,
+            seed=rng,
+            **extra,
+        )
 
     spin_square: float | None = None
     try:

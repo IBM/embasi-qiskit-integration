@@ -180,3 +180,54 @@ def test_workflow_forwards_circuit_construction_flags(monkeypatch):
     assert (flagged.relabel_solver, flagged.cpsat_workers) == ("cpsat", 4)
     assert (flagged.cpsat_deterministic, flagged.per_time_randomization) == (True, True)
     assert (flagged.relabel_cache, flagged.highs_deterministic) == (False, True)
+
+
+def test_workflow_torch_sci_parallel_options():
+    from embasi_qiskit_integration.embedding import EmbeddingWorkflow
+
+    assert EmbeddingWorkflow(
+        _cli_parse_args=False, torch_sci_devices=["cuda:0", "cuda:1"]
+    )._torch_sci_kwargs()["devices"] == ["cuda:0", "cuda:1"]
+    assert (
+        EmbeddingWorkflow(_cli_parse_args=False, torch_sci_distributed=True)._torch_sci_kwargs()[
+            "distributed"
+        ]
+        is True
+    )
+    assert (
+        EmbeddingWorkflow(_cli_parse_args=False, torch_sci_device="cuda:0")._torch_sci_kwargs()[
+            "device"
+        ]
+        == "cuda:0"
+    )
+
+    for options in (
+        {"torch_sci_devices": ["cuda:0"], "torch_sci_device": "cuda:0"},
+        {"torch_sci_devices": ["cuda:0"], "torch_sci_distributed": True},
+        {"torch_sci_distributed": True, "torch_sci_device": "cuda:0"},
+    ):
+        workflow = EmbeddingWorkflow(_cli_parse_args=False, **options)
+        with pytest.raises(ValueError, match="mutually exclusive"):
+            workflow._check_torch_sci_parallelism()
+
+
+def test_workflow_forwards_torch_sci_parallel_options_to_the_solver():
+    from embasi_qiskit_integration.embedding import EmbeddingWorkflow
+
+    common = {"solver": "sqd", "sampler": "aer", "aer_method": "statevector"}
+    solver = EmbeddingWorkflow(
+        _cli_parse_args=False, torch_sci_distributed=True, **common
+    )._build_solver()
+    assert solver.torch_sci_kwargs["distributed"] is True
+
+
+def test_workflow_parses_torch_sci_parallel_options_from_cli(monkeypatch):
+    import sys
+
+    from embasi_qiskit_integration.embedding import EmbeddingWorkflow
+
+    monkeypatch.setattr(sys, "argv", ["prog", "--torch_sci_devices", '["cuda:0", "cuda:1"]'])
+    assert EmbeddingWorkflow().torch_sci_devices == ["cuda:0", "cuda:1"]
+
+    monkeypatch.setattr(sys, "argv", ["prog", "--torch_sci_distributed", "true"])
+    assert EmbeddingWorkflow().torch_sci_distributed is True

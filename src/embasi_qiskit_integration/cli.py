@@ -43,8 +43,13 @@ class SolveCommand(BaseSettings):
     solver: Literal["sqd", "fci"] = "sqd"
     # SQD subspace diagonalizer; torch_sci requires the optional `sci-solvers` extra.
     sci_solver: str = "torch_sci"
-    # None auto-detects CUDA, then Apple MPS, then CPU.
+    # None auto-detects CUDA, then Apple MPS, then CPU; on a multi-GPU node the
+    # solve uses every visible CUDA device through torch-sci's devices= dispatch.
     torch_sci_device: str | None = None
+    # Explicit batch-parallel devices, e.g. '["cuda:0", "cuda:1"]'.
+    torch_sci_devices: list[str] | None = None
+    # torch-sci distributed state-vector solve, self-spawned on this process.
+    torch_sci_distributed: bool = False
     torch_sci_apply_ab_projection: bool = False
     sampler: Literal["aer", "mock", "runtime"] = "runtime"
     # Which Aer simulator, when --sampler aer; None takes the package default (MPS).
@@ -123,11 +128,41 @@ class SolveCommand(BaseSettings):
         print(f"wrote {path}")
         return 0
 
+    def _check_torch_sci_parallelism(self) -> None:
+        """Reject contradictory torch-sci parallelism options."""
+        if self.torch_sci_devices is not None and self.torch_sci_device is not None:
+            raise ValueError(
+                "--torch_sci_devices and --torch_sci_device are mutually exclusive: "
+                "pass a device list for batch-parallel multi-GPU, or one device"
+            )
+        if self.torch_sci_devices is not None and self.torch_sci_distributed:
+            raise ValueError(
+                "--torch_sci_distributed and --torch_sci_devices are mutually exclusive: "
+                "the distributed state-vector mode selects its own ranks/devices"
+            )
+        if self.torch_sci_distributed and self.torch_sci_device is not None:
+            raise ValueError(
+                "--torch_sci_distributed and --torch_sci_device are mutually exclusive: "
+                "the distributed mode uses all visible GPUs (or the launcher's ranks)"
+            )
+
+    def _torch_sci_kwargs(self) -> dict:
+        """The torch-sci engine kwargs implied by the parallelism options."""
+        kwargs: dict = {"apply_ab_projection": self.torch_sci_apply_ab_projection}
+        if self.torch_sci_distributed:
+            kwargs["distributed"] = True
+        if self.torch_sci_devices is not None:
+            kwargs["devices"] = list(self.torch_sci_devices)
+        if self.torch_sci_device is not None:
+            kwargs["device"] = self.torch_sci_device
+        return kwargs
+
     def _build_solver(self):
         from embasi_qiskit_integration.solvers import FCISolver, SQDSolver
 
         if self.solver == "fci":
             return FCISolver()
+        self._check_torch_sci_parallelism()
         return SQDSolver(
             self._build_sampler(),
             shots=self.shots,
@@ -146,10 +181,7 @@ class SolveCommand(BaseSettings):
             num_groups=self.num_groups,
             num_randomizations=self.num_randomizations,
             sci_solver=self.sci_solver,
-            torch_sci_kwargs={
-                "apply_ab_projection": self.torch_sci_apply_ab_projection,
-                **({"device": self.torch_sci_device} if self.torch_sci_device else {}),
-            },
+            torch_sci_kwargs=self._torch_sci_kwargs(),
         )
 
     def _sampler_options(self) -> dict | None:

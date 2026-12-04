@@ -949,8 +949,17 @@ class EmbeddingWorkflow(BaseSettings):
     # qiskit-addon-sqd's selected-CI.  A spin-dependent Hamiltonian
     # automatically uses the torch-sci spin-orbital path.
     sci_solver: str = "torch_sci"
-    # None auto-detects CUDA, then Apple MPS, then CPU.
+    # None auto-detects CUDA, then Apple MPS, then CPU.  On a multi-GPU node the
+    # solve uses every visible CUDA device through torch-sci's batch-parallel
+    # ``devices=`` dispatch unless a device selection is given explicitly.
     torch_sci_device: str | None = None
+    # Explicit batch-parallel devices, e.g. '["cuda:0", "cuda:1"]'.  Mutually
+    # exclusive with torch_sci_device and torch_sci_distributed.
+    torch_sci_devices: list[str] | None = None
+    # torch-sci's distributed state-vector solve (NCCL/gloo).  The ranks are
+    # self-spawned on rank 0's visible GPUs; an external torchrun/srun launch is
+    # rejected because the workflow solves on rank 0 only.
+    torch_sci_distributed: bool = False
     torch_sci_apply_ab_projection: bool = False
     handoff: Literal["in-process", "two-process"] = "in-process"
     sampler: SamplerKind = "aer"
@@ -1039,6 +1048,7 @@ class EmbeddingWorkflow(BaseSettings):
             geometry_parameter = int(self.xyz.stem) / 10.0
 
         self._check_target_s2()  # before any EmbASI work, so a bad value fails fast
+        self._check_torch_sci_parallelism()
         log("== Step 1: EmbASI low-level projection embedding ==")
         source = f"xyz={self.xyz}" if self.xyz is not None else f"s26[{self.s26_index}]"
         log(f"   geometry: {source}")
@@ -1800,9 +1810,39 @@ class EmbeddingWorkflow(BaseSettings):
                 f"from --spin {self.spin} (2M_s): need 2S >= |2M_s| with the same parity"
             )
 
+    def _check_torch_sci_parallelism(self) -> None:
+        """Reject contradictory torch-sci parallelism options before any work."""
+        if self.torch_sci_devices is not None and self.torch_sci_device is not None:
+            raise ValueError(
+                "--torch_sci_devices and --torch_sci_device are mutually exclusive: "
+                "pass a device list for batch-parallel multi-GPU, or one device"
+            )
+        if self.torch_sci_devices is not None and self.torch_sci_distributed:
+            raise ValueError(
+                "--torch_sci_distributed and --torch_sci_devices are mutually exclusive: "
+                "the distributed state-vector mode selects its own ranks/devices"
+            )
+        if self.torch_sci_distributed and self.torch_sci_device is not None:
+            raise ValueError(
+                "--torch_sci_distributed and --torch_sci_device are mutually exclusive: "
+                "the distributed mode uses all visible GPUs (or the launcher's ranks)"
+            )
+
+    def _torch_sci_kwargs(self) -> dict:
+        """The torch-sci engine kwargs implied by the parallelism options."""
+        kwargs: dict = {"apply_ab_projection": self.torch_sci_apply_ab_projection}
+        if self.torch_sci_distributed:
+            kwargs["distributed"] = True
+        if self.torch_sci_devices is not None:
+            kwargs["devices"] = list(self.torch_sci_devices)
+        if self.torch_sci_device is not None:
+            kwargs["device"] = self.torch_sci_device
+        return kwargs
+
     def _build_solver(self):
         from embasi_qiskit_integration.solvers import FCISolver, SQDSolver
 
+        self._check_torch_sci_parallelism()
         if self.target_s2 is not None:
             self._check_target_s2()
             # <S^2> is evaluated assuming alpha and beta share one orbital set, which the
@@ -1850,10 +1890,7 @@ class EmbeddingWorkflow(BaseSettings):
             workers=self.workers,
             spin_sq=self.target_s2,
             sci_solver=self.sci_solver,
-            torch_sci_kwargs={
-                "apply_ab_projection": self.torch_sci_apply_ab_projection,
-                **({"device": self.torch_sci_device} if self.torch_sci_device else {}),
-            },
+            torch_sci_kwargs=self._torch_sci_kwargs(),
         )
 
     def _solve(self, ham, solver, *, rank, log) -> SolverResult:
@@ -1862,6 +1899,15 @@ class EmbeddingWorkflow(BaseSettings):
         Both paths are MPI-safe: rank 0 does the solving/IO and the resulting
         :class:`SolverResult` is broadcast to every rank.
         """
+        if getattr(solver, "requires_collective_launch", lambda: False)():
+            raise RuntimeError(
+                "this SQD configuration needs a collective solve on every "
+                "launcher-owned rank (torch-sci distributed= under an external "
+                "torchrun/srun launch or an initialized process group), but the "
+                "embedding workflow solves on rank 0 only. Use the self-spawned "
+                "distributed=True (one rank per visible GPU on rank 0), devices=[...] "
+                "for batch-parallel multi-GPU, or run the solve outside the workflow."
+            )
         if self.handoff == "in-process":
             from embasi_qiskit_integration.ipc import rank0_solve
 

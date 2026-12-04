@@ -163,6 +163,86 @@ def test_rank0_solve_broadcasts_result():
 
 
 @requires_mpi
+def test_rank0_solve_broadcasts_sqd_result(tmp_path):
+    """The SQD result reaches every rank under ``mpirun -n 2``.
+
+    qiskit-addon-sqd detects MPI from the launch environment and runs its
+    diagonalization loop as an SPMD collective on ``COMM_WORLD``.  The workflow
+    solves on rank 0 only, so without the single-process guard in ``run_sqd``
+    the addon's first internal broadcast is consumed by rank 1's waiting result
+    broadcast: rank 1 gets a list of CI-string batches and the workflow fails
+    at ``result.energy``.  This is the regression test for that collision.
+    """
+    counts = tmp_path / "sqd_counts.json"
+    counts.write_text('{"0101": 1000}')
+    code = f"""
+        import numpy as np
+        from mpi4py import MPI
+        from embasi_qiskit_integration.contract import EmbeddedHamiltonian
+        from embasi_qiskit_integration.circuit_run import build_sampler
+        from embasi_qiskit_integration.ipc import rank0_solve
+        from embasi_qiskit_integration.solvers import SQDSolver
+
+        ham = EmbeddedHamiltonian(
+            h1=np.array([[0.0, 0.5], [0.5, 0.0]]),
+            h2=np.zeros((2, 2, 2, 2)),
+            e_core=0.0,
+            nelec=(1, 1),
+        )
+        solver = SQDSolver(
+            build_sampler("mock", counts={str(counts)!r}),
+            shots=200,
+            seed=7,
+            sci_solver="qiskit_addon_sqd",
+            evolution_time=(1.0,),
+            num_groups=(1,),
+            num_randomizations=1,
+            optimize=False,
+        )
+        res = rank0_solve(solver, ham)
+        rank = MPI.COMM_WORLD.Get_rank()
+        assert type(res).__name__ == "SolverResult", (
+            f"rank {{rank}} received {{type(res).__name__}}"
+        )
+        assert abs(float(np.trace(res.rdm1)) - 2.0) < 1e-6
+        print(f"RANK {{rank}} ENERGY {{res.energy:.10f}}")
+    """
+    proc = _run_mpi(code)
+    assert proc.returncode == 0, _mpi_failure(proc)
+
+    energies = [
+        float(line.split()[-1]) for line in proc.stdout.splitlines() if line.startswith("RANK ")
+    ]
+    assert len(energies) == 2, _mpi_failure(proc)
+    # Every rank holds the same broadcast SolverResult.
+    assert abs(energies[0] - energies[1]) < 1e-12
+
+
+@requires_mpi
+def test_spawned_torch_sci_worker_stays_single_process():
+    """A torch-sci spawned worker must not inherit the MPI launch environment.
+
+    Both parallelism modes (``devices=`` and self-spawned ``distributed=``)
+    build workers with ``multiprocessing`` "spawn"; each re-imports torch-sci's
+    adapter, which imports qiskit-addon-sqd's process detection.  Without
+    hiding the MPI env, the worker calls mpi4py's initializer as a non-rank and
+    hangs before it is ready (measured: never reports back).
+    """
+    pytest.importorskip("torch_sci_solver")
+    driver = REPO_ROOT / "tests" / "_mpi_spawn_worker_mock.py"
+    proc = subprocess.run(
+        [*_mpirun_argv(2), sys.executable, str(driver)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        cwd=REPO_ROOT,
+    )
+    assert proc.returncode == 0, _mpi_failure(proc)
+    assert "CHILD ('ok', False, 1)" in proc.stdout, _mpi_failure(proc)
+
+
+@requires_mpi
 def test_embedding_workflow_mpi_orchestration():
     """The workflow's MPI orchestration is correct under a real mpirun -n 2.
 
