@@ -206,15 +206,15 @@ def read_noise_from_backend(backend: Any) -> dict[str, Any]:
             # aggregate readout_error without the directional p01/p10 pair.
             try:
                 readout_error[qubit] = float(properties.readout_error(qubit))
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110
                 pass
             try:
                 p01[qubit] = float(properties.qubit_property(qubit, "prob_meas1_prep0")[0])
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110
                 pass
             try:
                 p10[qubit] = float(properties.qubit_property(qubit, "prob_meas0_prep1")[0])
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110
                 pass
 
     target = getattr(backend, "target", None)
@@ -230,7 +230,7 @@ def read_noise_from_backend(backend: Any) -> dict[str, Any]:
                             continue
                         u, v = int(qargs[0]), int(qargs[1])
                         two_qubit_errors[f"{u}-{v}"] = float(instruction_properties.error)
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001, S110
                     pass
                 break
 

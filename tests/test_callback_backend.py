@@ -14,11 +14,12 @@ at ``(d, 0)``, ``E_nuc = E[0]``.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import ClassVar
 
 import numpy as np
 import pytest
-from conftest import require_module
 
+from conftest import require_module
 from embasi_qiskit_integration.backends.base import MissingCapabilityError
 from embasi_qiskit_integration.backends.callback import (
     CallbackIntegrals,
@@ -30,19 +31,19 @@ TOL = 1e-10
 
 
 def _cfg(**over):
-    base = dict(
-        basis="sto-3g",
-        spin=0,
-        unrestricted=False,
-        xc_ll="PBE",
-        xc_hl="HF",
-        scf_max_cycle=None,
-        init_guess=None,
-        init_guess_breaksym=None,
-        scf_newton=False,
-        density_fit=False,
-        df_auxbasis=None,
-    )
+    base = {
+        "basis": "sto-3g",
+        "spin": 0,
+        "unrestricted": False,
+        "xc_ll": "PBE",
+        "xc_hl": "HF",
+        "scf_max_cycle": None,
+        "init_guess": None,
+        "init_guess_breaksym": None,
+        "scf_newton": False,
+        "density_fit": False,
+        "df_auxbasis": None,
+    }
     base.update(over)
     return SimpleNamespace(**base)
 
@@ -233,8 +234,8 @@ def test_layer_evaluator_drops_embasis_cached_eigenvalue_sum():
     seen = []
 
     class _Layer:
-        hamiltonian_total = {(0, 0): np.eye(1)}
-        overlap = {(0, 0): np.eye(1)}
+        hamiltonian_total: ClassVar[dict] = {(0, 0): np.eye(1)}
+        overlap: ClassVar[dict] = {(0, 0): np.eye(1)}
         total_energy = 0.0
 
         def run_noscf(self, dm_in):
@@ -284,7 +285,7 @@ def _total(qm_code, **settings):
     ["wf_in_dft_closed_shell", "wf_in_dft_open_shell_per_spin", "dft_in_dft"],
 )
 def test_workflow_total_matches_on_the_callback_route(case, tmp_path):
-    common = dict(basis="sto-3g", max_cycles=1, solver="fci")
+    common = {"basis": "sto-3g", "max_cycles": 1, "solver": "fci"}
     if case == "wf_in_dft_closed_shell":
         settings = dict(common, xc_ll="PBE", xc_hl="HF", selector="none", n_virtual=2)
     elif case == "wf_in_dft_open_shell_per_spin":
@@ -317,9 +318,14 @@ def test_unrestricted_closed_shell_matches_the_restricted_total():
     """Regression: without --spin_downfold an unrestricted closed shell summed the spin
     channels of every operator, putting the water WF-in-DFT total 40 Ha low
     (-153.69 vs -113.77 Ha)."""
-    settings = dict(
-        basis="sto-3g", xc_hl="HF", selector="none", n_virtual=2, solver="fci", max_cycles=1
-    )
+    settings = {
+        "basis": "sto-3g",
+        "xc_hl": "HF",
+        "selector": "none",
+        "n_virtual": 2,
+        "solver": "fci",
+        "max_cycles": 1,
+    }
     restricted = _total("pyscf", **settings)
     unrestricted = _total("pyscf", unrestricted=True, **settings)
     per_spin = _total("pyscf", unrestricted=True, spin_downfold=True, **settings)

@@ -32,13 +32,12 @@ import pytest
 _OPT_IN = os.environ.get("SIESTA_QCOMP_REAL") == "1" and not bool(os.environ.get("CI"))
 if _OPT_IN:
     pytest.importorskip("pyscf.gto")
-    from embasi_qiskit_integration.backends._embasi_compat import install_siesta_adapter  # noqa: E402
+    from embasi_qiskit_integration.backends._embasi_compat import install_siesta_adapter
 
-from embasi_qiskit_integration.backends import siesta as S  # noqa: E402
-from embasi_qiskit_integration.backends.callback import LayerEvaluator  # noqa: E402
-from embasi_qiskit_integration.backends._siesta_qcomp import SiestaEriProvider  # noqa: E402
-
-from _qcomp_basis import ao_table, eri_value, parse_orbgauss, self_eri  # noqa: E402
+from _qcomp_basis import ao_table, eri_value, parse_orbgauss, self_eri
+from embasi_qiskit_integration.backends import siesta as S
+from embasi_qiskit_integration.backends._siesta_qcomp import SiestaEriProvider
+from embasi_qiskit_integration.backends.callback import LayerEvaluator
 
 pytestmark = [
     pytest.mark.siesta_real,

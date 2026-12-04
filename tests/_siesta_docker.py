@@ -361,6 +361,7 @@ def docker_status() -> tuple[bool, str]:
     try:
         proc = subprocess.run(
             [executable, "info", "--format", "{{.ServerVersion}}"],
+            check=False,
             capture_output=True,
             text=True,
             timeout=30,
@@ -430,6 +431,7 @@ def _run_logged(cmd: list[str], log, *, input_text: str | None = None, timeout=N
     log.flush()
     proc = subprocess.run(
         cmd,
+        check=False,
         input=input_text,
         text=True,
         stdout=log,
@@ -444,6 +446,7 @@ def ensure_image(log) -> str:
     tag = image_tag()
     inspect = subprocess.run(
         ["docker", "image", "inspect", tag],
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -486,6 +489,7 @@ def ensure_volume(log) -> None:
     """Create the named cache volume if it does not exist."""
     inspect = subprocess.run(
         ["docker", "volume", "inspect", VOLUME],
+        check=False,
         capture_output=True,
         text=True,
     )

@@ -486,6 +486,7 @@ def test_highs_runs_after_cpsat_in_one_process():
     """
     result = subprocess.run(
         [sys.executable, "-c", _HIGHS_AFTER_CPSAT],
+        check=False,
         capture_output=True,
         text=True,
         timeout=300,

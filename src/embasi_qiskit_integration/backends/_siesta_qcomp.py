@@ -117,6 +117,7 @@ np.savez(dst, eri_indx=indices, eri_vals=values, unit=np.asarray(unit))
             out = Path(tmp) / "eris.npz"
             process = subprocess.run(
                 [sys.executable, "-c", cls._DUMP, str(path), str(out)],
+                check=False,
                 capture_output=True,
                 text=True,
             )
