@@ -228,6 +228,7 @@ def test_spawned_torch_sci_worker_stays_single_process():
     hiding the MPI env, the worker calls mpi4py's initializer as a non-rank and
     hangs before it is ready (measured: never reports back).
     """
+    pytest.importorskip("torch_sci_solver")
     driver = REPO_ROOT / "tests" / "_mpi_spawn_worker_mock.py"
     proc = subprocess.run(
         [*_mpirun_argv(2), sys.executable, str(driver)],

@@ -133,9 +133,10 @@ dispatch; `--torch_sci_devices '["cuda:0", "cuda:1"]'` selects a subset, and
 (NCCL/gloo, self-spawned ranks on rank 0). The single device, device list and
 distributed modes are mutually exclusive. An externally launched
 `torch.distributed` group (torchrun/srun with `WORLD_SIZE` > 1) needs every
-launcher rank inside the solve, so the rank-0-only embedding workflow rejects it;
-launch the solve outside the workflow for that topology. MPS runs in float32
-because it has no float64.
+launcher rank inside the solve. Both the embedding workflow and `solve` run the
+quantum solve on rank 0 only, so that topology is not supported; use
+`--torch_sci_distributed` without an external launcher instead, and torch-sci
+spawns its own ranks. MPS runs in float32 because it has no float64.
 torch-sci runs in `tpb` mode in the SQD loop; its GDB pair mode returns a flat
 pair basis that qiskit-addon-sqd's diagonalization loop cannot consume, so the
 integration rejects `gdb` with a clear error. `--torch_sci_apply_ab_projection`

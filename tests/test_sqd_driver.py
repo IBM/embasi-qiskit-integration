@@ -186,7 +186,7 @@ def test_force_single_process_sqd_resets_the_addon_mpi_group(monkeypatch):
 
 
 def test_torch_sci_parallel_modes_select_the_env_hiding_path(monkeypatch):
-    import torch.distributed as dist
+    dist = pytest.importorskip("torch.distributed")
 
     from embasi_qiskit_integration.sqd.driver import _torch_sci_spawns_workers
 
@@ -216,7 +216,7 @@ def test_torch_sci_parallel_modes_select_the_env_hiding_path(monkeypatch):
 
 
 def test_sqd_solver_flags_external_distributed_as_collective(monkeypatch):
-    import torch.distributed as dist
+    dist = pytest.importorskip("torch.distributed")
 
     from embasi_qiskit_integration.solvers import SQDSolver
 

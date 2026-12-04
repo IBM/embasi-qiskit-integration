@@ -15,16 +15,17 @@ cover the spawn window.
 from __future__ import annotations
 
 import multiprocessing
+import queue
 
 
 def _child(q) -> None:
     try:
         # The import torch-sci's worker entry point performs at module level.
         import torch_sci_solver.torch_impl.qiskit_adapter  # noqa: F401
-        import qiskit_addon_sqd.processes as processes
+        from qiskit_addon_sqd import processes
 
         q.put(("ok", processes.is_mpi_execution(), processes.process_count()))
-    except BaseException as exc:
+    except BaseException as exc:  # noqa: BLE001 -- report any failure to the parent
         q.put(("err", repr(exc)))
 
 
@@ -46,7 +47,7 @@ def main() -> None:
         proc.start()
     try:
         status = q.get(timeout=120)
-    except Exception:
+    except queue.Empty:
         proc.terminate()
         proc.join(timeout=5)
         print("CHILD TIMEOUT", flush=True)

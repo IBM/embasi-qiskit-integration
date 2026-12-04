@@ -252,7 +252,7 @@ def _force_single_process_sqd() -> None:
     so the guard does not remove a capability that existed here.
     """
     try:
-        import qiskit_addon_sqd.processes as processes
+        from qiskit_addon_sqd import processes
     except ImportError:  # pragma: no cover - qiskit-addon-sqd is a hard dependency
         return
     group = getattr(processes, "_ProcessGroup", None)
