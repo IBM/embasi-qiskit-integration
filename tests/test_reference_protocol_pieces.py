@@ -14,7 +14,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from embasi_qiskit_integration.projection_embedding_adapter import _require_scf_converged
 from embasi_qiskit_integration.backends.base import (
     CAP_ARBITRARY_DM_VEFF,
     CAP_ENERGY_ELEC,
@@ -22,6 +21,7 @@ from embasi_qiskit_integration.backends.base import (
     CAP_EXACT_EXCHANGE,
     CAP_HCORE,
 )
+from embasi_qiskit_integration.projection_embedding_adapter import _require_scf_converged
 from embasi_qiskit_integration.reference_protocol import (
     reference_wf_in_dft_hamiltonian,
 )
@@ -71,7 +71,7 @@ def test_canonical_cap_keeps_the_lowest_energy_virtuals(water):
 def test_shell0_size_keeps_exactly_that_many_columns(water):
     _coeff, sigma2, *_ = _localise(water)
     rank = int(np.sum(sigma2 > 0.5))
-    _coeff, sigma2_forced, s, _f, _ = _localise(water, shell0_size=rank + 1)
+    _coeff, sigma2_forced, _s, _f, _ = _localise(water, shell0_size=rank + 1)
     assert int(np.sum(sigma2_forced > 0.5)) == rank + 1
 
 

@@ -57,7 +57,6 @@ import os
 from typing import Any
 
 import numpy as np
-
 from embasi.ks_array import SpinKpointArray
 from embasi.qmcode_adapters import QMCodeASIAdapter
 

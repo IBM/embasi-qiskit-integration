@@ -178,8 +178,8 @@ def parse_orbgauss(workdir: str | Path) -> dict[str, list[Shell]]:
             z.append(float(parts[0]))
             c.append(float(parts[1]))
         shells[element].append(Shell(element, n, ell, zeta, z, c))
-    for element in shells:
-        shells[element].sort(key=lambda sh: (sh.l, sh.zeta))
+    for shell_list in shells.values():
+        shell_list.sort(key=lambda sh: (sh.l, sh.zeta))
     return dict(shells)
 
 
@@ -306,7 +306,7 @@ def sphi_projection(atoms, shells: dict[str, list[Shell]]):
     symbols = atoms.get_chemical_symbols()
     # Only integral parity matters here; keep the Mole's electron-count parity
     # self-consistent so PySCF does not refuse it.
-    spin = int(round(float(sum(atoms.get_atomic_numbers())))) % 2
+    spin = round(float(sum(atoms.get_atomic_numbers()))) % 2
     previous = gto.mole.NORMALIZE_GTO
     gto.mole.NORMALIZE_GTO = False
     try:

@@ -12,7 +12,6 @@ tests deliberately use asymmetric sectors, following
 
 from __future__ import annotations
 
-
 from types import SimpleNamespace
 
 import numpy as np
@@ -256,7 +255,7 @@ def test_unrestricted_singlet_downfolds():
     adapter.unrestricted = True
     adapter.p = SimpleNamespace(A_spin=0)  # a reported singlet
 
-    with pytest.raises(Exception) as excinfo:  # noqa: PT011 -- any non-refusal failure
+    with pytest.raises(Exception) as excinfo:
         adapter.embedded_hamiltonian(_restricted_orbitals())
     assert not isinstance(excinfo.value, NotImplementedError), (
         "the spin guard fired on a reported singlet; an unrestricted 2S == 0 run "

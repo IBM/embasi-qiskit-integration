@@ -19,7 +19,6 @@ import numpy as np
 import pytest
 
 from conftest import require_module
-
 from embasi_qiskit_integration.contract import EmbeddedHamiltonian
 from embasi_qiskit_integration.selectors import somo_occupation_pattern
 from embasi_qiskit_integration.solvers import FCISolver
@@ -403,7 +402,7 @@ def test_eri_triple_requires_the_one_body_pair():
 
 
 def test_eri_triple_shape_is_checked():
-    aa, ab, bb = _eri_triple()
+    aa, _ab, bb = _eri_triple()
     h1a = np.eye(2)
     with pytest.raises(ValueError, match="h2_ab must have shape"):
         EmbeddedHamiltonian(

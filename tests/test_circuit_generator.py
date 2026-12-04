@@ -617,7 +617,7 @@ def test_operator_cache_serves_repeated_builds(n2_ham):
     from embasi_qiskit_integration.circuit_generator import operator as operator_module
 
     operator_module._OPERATOR_CACHE.clear()
-    first, num_modes = operator_module.build_canonical_operator(n2_ham)
+    first, _num_modes = operator_module.build_canonical_operator(n2_ham)
     assert len(operator_module._OPERATOR_CACHE) == 1
 
     second, _ = operator_module.build_canonical_operator(n2_ham)

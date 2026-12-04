@@ -443,7 +443,7 @@ def test_header_ecore_and_header_terminators(tmp_path, rng):
     with trailing text still closes the header."""
     ham, path = _restricted_file(tmp_path, rng)
     lines = path.read_text().splitlines()
-    body = [ln for ln in lines[4:] if not ln.split()[1:] == ["0", "0", "0", "0"]]
+    body = [ln for ln in lines[4:] if ln.split()[1:] != ["0", "0", "0", "0"]]
     path.write_text("\n".join([lines[0], " ECORE=1.5,", " &END,", *body]) + "\n")
     back = fcidump.read(path)
     assert back.e_core == 1.5

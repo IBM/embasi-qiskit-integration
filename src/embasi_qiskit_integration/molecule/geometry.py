@@ -61,7 +61,7 @@ def _rdkit_stderr_for(smiles: str) -> None:
     RDLogger.EnableLog("rdApp.error")
     try:
         Chem.MolFromSmiles(smiles)
-    except Exception:  # RDKit occasionally raises instead of returning None
+    except Exception:  # noqa: BLE001, S110  # RDKit occasionally raises instead of returning None
         pass
     finally:
         RDLogger.DisableLog("rdApp.*")

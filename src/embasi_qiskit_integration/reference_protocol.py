@@ -69,8 +69,9 @@ from __future__ import annotations
 
 import logging
 import warnings
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Callable, Literal, Mapping, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import scipy.linalg as sla
@@ -476,9 +477,8 @@ def variational_hf_in_dft(
         raise ValueError(f"anderson_trust must be positive, got {anderson_trust}")
     if max_step_norm is not None and max_step_norm <= 0.0:
         raise ValueError(f"max_step_norm must be positive, got {max_step_norm}")
-    if mix_alpha is not None and stabilization != "legacy":
-        if not 0.0 < float(mix_alpha) <= 1.0:
-            raise ValueError(f"mix_alpha must be in (0, 1], got {mix_alpha}")
+    if mix_alpha is not None and stabilization != "legacy" and not 0.0 < float(mix_alpha) <= 1.0:
+        raise ValueError(f"mix_alpha must be in (0, 1], got {mix_alpha}")
 
     legacy_fallback = stabilization == "auto"
     external_evaluations = _external_evaluations(ints)
@@ -892,7 +892,7 @@ def reference_wf_in_dft_hamiltonian(
     s = np.asarray(ints.overlap())
     dm_a0, dm_b = np.asarray(adapter._dm_a), np.asarray(adapter._dm_b)
     p_b = np.asarray(adapter.p_b)
-    n_occ_a = int(round(np.einsum("ij,ji->", dm_a0, s) / 2.0))
+    n_occ_a = round(np.einsum("ij,ji->", dm_a0, s) / 2.0)
 
     history: list[SCFIteration] = []
     options = dict(scf_options or {})
@@ -920,7 +920,7 @@ def reference_wf_in_dft_hamiltonian(
         )
     else:
         energy_offset = 0.0
-    dm_a, f, e_var, n_iter = variational_hf_in_dft(
+    _dm_a, f, e_var, n_iter = variational_hf_in_dft(
         ints,
         dm_a0,
         dm_b,
@@ -934,7 +934,7 @@ def reference_wf_in_dft_hamiltonian(
     # Canonical orbitals of the embedded Fock matrix.  B's occupied orbitals sit at
     # ~mu (the projector), so keep only A's occupied block and the genuine virtuals.
     eps, c = sla.eigh(f, s)
-    n_occ_b = int(round(np.einsum("ij,ji->", dm_b, s) / 2.0))
+    n_occ_b = round(np.einsum("ij,ji->", dm_b, s) / 2.0)
     n_virt = c.shape[1] - n_occ_a - n_occ_b
     coeff = np.hstack([c[:, :n_occ_a], c[:, n_occ_a : n_occ_a + n_virt]])
     if n_virt and eps[n_occ_a + n_virt - 1] > 0.5 * float(np.abs(p_b).max()):

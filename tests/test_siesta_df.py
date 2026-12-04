@@ -19,15 +19,16 @@ import pytest
 
 pytest.importorskip("pyscf")
 
-from _qcomp_basis import Shell, c2s_matrix as ref_c2s, sphi_projection  # noqa: E402
-from ase import Atoms  # noqa: E402
+from ase import Atoms
 
-from embasi_qiskit_integration.backends._siesta_df import (  # noqa: E402
+from _qcomp_basis import Shell, sphi_projection
+from _qcomp_basis import c2s_matrix as ref_c2s
+from embasi_qiskit_integration.backends import siesta as S
+from embasi_qiskit_integration.backends._siesta_df import (
     SiestaDFEriProvider,
     c2s_matrix,
     read_orb_gauss,
 )
-from embasi_qiskit_integration.backends import siesta as S  # noqa: E402
 
 # (species, n, l, zeta, polarisation, exponents, coefficients) in SIESTA's AO order.
 # O carries a semicore-like 1s before its 2s, which a sort by (l, zeta) would swap.

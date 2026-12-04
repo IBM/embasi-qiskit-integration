@@ -13,12 +13,12 @@ circuits are synthesised.
 from __future__ import annotations
 
 import pytest
-from _crashing_build import build_chunk
 
+from _crashing_build import build_chunk
 from embasi_qiskit_integration.circuit_generator import sqdrift
 from embasi_qiskit_integration.circuit_generator.sqdrift import (
-    _BuildSpec,
     _build_parallel,
+    _BuildSpec,
     _plan_tasks,
     _randomization_seed,
 )
