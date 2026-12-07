@@ -862,7 +862,7 @@ requires-dist = [
     { name = "embasi", marker = "extra == 'embed'", git = "https://github.com/tamm-cci/EmbASI.git?rev=qm-code-adapter" },
     { name = "embasi-qiskit-integration", extras = ["quantum", "fermions", "relabel", "hardware", "embed", "siesta", "sci-solvers"], marker = "extra == 'all'" },
     { name = "ffsim", marker = "extra == 'quantum'" },
-    { name = "filelock", specifier = ">=4.2.1" },
+    { name = "filelock", specifier = ">=4.3.0" },
     { name = "h5py", marker = "extra == 'siesta'", specifier = ">=3" },
     { name = "highspy", marker = "extra == 'relabel'", specifier = ">=1.7,<1.14" },
     { name = "mpich", marker = "sys_platform == 'linux' and extra == 'mpi'" },
