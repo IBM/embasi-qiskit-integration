@@ -89,6 +89,7 @@ from typing import Any, Literal, Protocol
 import numpy as np
 from pydantic_settings import BaseSettings, CliApp, SettingsConfigDict
 
+from embasi_qiskit_integration._mpi import broadcast, rank_size
 from embasi_qiskit_integration._sweep import FloatSweep, IntSweep
 from embasi_qiskit_integration.circuit_run.base import SamplerKind
 from embasi_qiskit_integration.contract import SolverResult
@@ -98,31 +99,6 @@ from embasi_qiskit_integration.projection_embedding_adapter import ProjectionEmb
 # project root, whose tests/data holds the frozen mock counts (only read on the
 # opt-in --sampler mock branch).
 DATA_DIR = Path(__file__).resolve().parents[2] / "tests" / "data"
-
-
-def _rank_size() -> tuple[int, int]:
-    """(rank, size) under MPI; (0, 1) when MPI is unusable (single process).
-
-    Catches more than ``ImportError``: ``mpi4py`` resolves its MPI runtime on import and
-    raises ``RuntimeError("cannot load MPI library")`` when the package is installed but no
-    ``libmpi`` is present -- an environment without a system MPI, which is single-process
-    by definition.
-    """
-    try:
-        from mpi4py import MPI
-    except (ImportError, RuntimeError, OSError):
-        return 0, 1
-    comm = MPI.COMM_WORLD
-    return comm.Get_rank(), comm.Get_size()
-
-
-def _broadcast(obj):
-    """Broadcast ``obj`` from rank 0 to all ranks; identity when MPI is unusable."""
-    try:
-        from mpi4py import MPI
-    except (ImportError, RuntimeError, OSError):
-        return obj
-    return MPI.COMM_WORLD.bcast(obj, root=0)
 
 
 # --------------------------------------------------------------------------- #
@@ -1028,7 +1004,7 @@ class EmbeddingWorkflow(BaseSettings):
         """
         import uuid
 
-        rank, size = _rank_size()
+        rank, size = rank_size()
 
         if log is None:
 
@@ -1928,7 +1904,7 @@ class EmbeddingWorkflow(BaseSettings):
             solved = solver.solve(ipc.read_job(job_dir))
             ipc.write_result(solved, job_dir)
             result = ipc.read_result(job_dir)
-        return _broadcast(result)
+        return broadcast(result)
 
 
 def main() -> None:

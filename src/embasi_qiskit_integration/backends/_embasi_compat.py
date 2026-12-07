@@ -60,6 +60,8 @@ import numpy as np
 from embasi.ks_array import SpinKpointArray
 from embasi.qmcode_adapters import QMCodeASIAdapter
 
+from embasi_qiskit_integration._mpi import broadcast
+
 #: ASI flavour ID for SIESTA (ASI upstream ``include/asi.h``).
 ASI_SIESTA = 3
 
@@ -212,7 +214,12 @@ class SiestaAdapter(QMCodeASIAdapter):
         # but the energy-reference alignment needs the *input* density used for
         # this layer.  extract_matrices runs while it is still live.
         if imported:
-            raw = atomsembed.density_matrix_in
+            # Under the multirank ASI patch SIESTA imports rank 0's density on every
+            # rank, but each rank built its own density_matrix_in, and cross-node BLAS
+            # noise can separate them (1.4e-8 seen on 12 nodes).  Use rank 0's, which
+            # also keeps EmbASI's Tr(D_in H) correction on the density SIESTA used.
+            raw = broadcast(atomsembed.density_matrix_in)
+            atomsembed.density_matrix_in = raw
             # SpinKpointArray has n_spins/n_kpoints and no __array__; take the
             # spin-summed (nao, nao) block.  Restricted SIESTA has n_spin=1.
             if getattr(raw, "n_spins", None) is not None:
