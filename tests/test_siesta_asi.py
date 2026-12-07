@@ -182,8 +182,12 @@ def test_calculator_writes_single_dm_use_save_false_and_pseudos(siesta_env, tmp_
 
 # TODO(embasi-siesta-shim): remove/port once EmbASI's Siesta adapter defines the
 # Hamiltonian-component extraction (last H = total, or upstream K/V/H exports).
-def _fake_extract(siesta_env, monkeypatch, tmp_path, *, dm_in=None, **env):
-    """Run one fake SIESTA ASI cycle and return (adapter output, layer stand-in)."""
+def _fake_extract(siesta_env, monkeypatch, tmp_path, *, dm_in=None, local_dm=None, **env):
+    """Run one fake SIESTA ASI cycle and return (adapter output, layer stand-in).
+
+    ``local_dm`` replaces ``density_matrix_in`` after the import, standing in for a
+    non-root rank whose own density differs from the rank-0 one SIESTA imported.
+    """
     from ase.build import molecule
     from asi4py.pyasi import ASIlib
 
@@ -218,6 +222,8 @@ def _fake_extract(siesta_env, monkeypatch, tmp_path, *, dm_in=None, **env):
     )
     adapter.register_import_export_hooks(fake_calc, embed)
     asi.run()
+    if local_dm is not None:
+        embed.density_matrix_in = local_dm
     try:
         return adapter.extract_matrices(embed), embed
     finally:
@@ -257,6 +263,21 @@ def test_adapter_refuses_a_last_dm_only_export(siesta_env, monkeypatch, tmp_path
         _fake_extract(
             siesta_env, monkeypatch, tmp_path, dm_in=_imported_dm(), FAKE_DM_LAST_ONLY="1"
         )
+
+
+def test_adapter_uses_rank0_density_siesta_imported(siesta_env, monkeypatch, tmp_path):
+    from embasi.ks_array import SpinKpointArray
+
+    from embasi_qiskit_integration.backends import _embasi_compat
+
+    rank0 = _imported_dm()
+    local = np.array(rank0[0, 0]) + 5e-8 * np.eye(7)  # cross-node BLAS noise, above the check
+    local = SpinKpointArray({(0, 0): local}, n_spin=1, n_kpoints=1)
+    monkeypatch.setattr(_embasi_compat, "broadcast", lambda _obj: rank0)
+    out, embed = _fake_extract(siesta_env, monkeypatch, tmp_path, dm_in=rank0, local_dm=local)
+    assert embed.density_matrix_in is rank0
+    assert np.array_equal(embed._siesta_input_density, np.asarray(rank0[0, 0]))
+    assert np.allclose(out["dm"][0, 0], embed._siesta_input_density)
 
 
 @pytest.mark.parametrize("converged", [True, False])
