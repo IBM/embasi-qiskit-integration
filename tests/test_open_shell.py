@@ -264,6 +264,62 @@ def test_unrestricted_singlet_downfolds():
 
 
 # --------------------------------------------------------------------------- #
+# restricted reference + explicit open-shell sector (--spin without --unrestricted)
+# --------------------------------------------------------------------------- #
+def _restricted_reference_adapter(spin: int):
+    """A restricted-reference adapter with just enough state for ``build_orbitals``."""
+    from embasi_qiskit_integration.projection_embedding_adapter import (
+        ProjectionEmbeddingAdapter,
+    )
+
+    adapter = ProjectionEmbeddingAdapter.__new__(ProjectionEmbeddingAdapter)
+    adapter.unrestricted = False
+    adapter.spin = spin
+    # 6 A orbitals, 3 doubly occupied in the closed-shell mean field.  mo_a_ll is a
+    # property over p.mo_coeffs_A_LL; A_spin=0 keeps _n_occ_b_from_embasi at None.
+    adapter.p = SimpleNamespace(mo_coeffs_A_LL=np.eye(6)[:, :3], A_spin=0)
+    adapter._fock = np.diag([-1.0, -0.5, 0.1, 0.2, 0.3, 0.4])
+    adapter._s = np.eye(6)
+    adapter._floor = 1.0e3
+    return adapter
+
+
+def test_restricted_reference_open_shell_sector_keeps_the_electron_total():
+    """--spin promotes/annihilates columns but leaves A's electron count at 2*m."""
+    orb = _restricted_reference_adapter(spin=2).build_orbitals(n_frozen_occ=0, restrict_to_a=False)
+    assert (orb.n_occ, orb.n_occ_b) == (4, 2)
+    assert orb.n_active_electrons_spin == (4, 2)
+    assert orb.n_active_electrons == 6  # still 2 * 3 closed-shell occupied
+    assert orb.is_open_shell
+
+
+def test_restricted_reference_open_shell_sector_rejects_an_odd_m_s():
+    with pytest.raises(ValueError, match="even 2M_s"):
+        _restricted_reference_adapter(spin=1).build_orbitals(n_frozen_occ=0, restrict_to_a=False)
+
+
+def test_restricted_reference_open_shell_sector_rejects_too_many_unpaired():
+    with pytest.raises(ValueError, match="virtuals"):
+        _restricted_reference_adapter(spin=8).build_orbitals(n_frozen_occ=0, restrict_to_a=False)
+
+
+def test_restricted_reference_open_shell_frozen_core_must_be_doubly_occupied():
+    """The frozen core is doubly occupied, so it cannot eat a singly occupied column."""
+    with pytest.raises(ValueError, match="doubly occupied"):
+        _restricted_reference_adapter(spin=2).build_orbitals(n_frozen_occ=3, restrict_to_a=False)
+
+
+def test_shell_consistency_allows_a_spin_paired_reference_with_an_even_sector():
+    from embasi_qiskit_integration.embedding import _check_shell_consistency
+
+    _check_shell_consistency(2, unrestricted=False)
+    with pytest.raises(ValueError, match="even 2M_s"):
+        _check_shell_consistency(1, unrestricted=False)
+    with pytest.raises(ValueError, match="spin_downfold"):
+        _check_shell_consistency(2, unrestricted=False, spin_downfold=True)
+
+
+# --------------------------------------------------------------------------- #
 # <S^2>: the one thing nelec cannot pin
 # --------------------------------------------------------------------------- #
 def test_sqd_reports_spin_square_and_the_sector_minimum(ham_factory):

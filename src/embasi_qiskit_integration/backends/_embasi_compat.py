@@ -231,11 +231,17 @@ class SiestaAdapter(QMCodeASIAdapter):
                 blocks = [arr]
             density = sum(blocks)
             atomsembed._siesta_input_density = np.array(density.real, copy=True)
-            _check_first_dm_is_imported(
-                atomsembed._siesta_input_density,
-                np.asarray(SpinKpointArray(asi.dm_storage[0], n_spins, n_kpoints)[0, 0]).real,
-                np.asarray(asi.overlap_storage[next(iter(asi.overlap_storage))]).real,
-            )
+            # Compare every channel the imported density carries: a spin-polarized
+            # layer imports (alpha, beta), while the spin-paired path has one block.
+            # The callbacks key storage by (spin, kpoint), both zero-based.
+            first_dm = SpinKpointArray(asi.dm_storage[0], n_spins, n_kpoints)
+            overlap = SpinKpointArray(asi.overlap_storage, n_spins, n_kpoints)
+            for ispin, block in enumerate(blocks):
+                _check_first_dm_is_imported(
+                    np.asarray(block).real,
+                    np.asarray(first_dm[ispin, 0]).real,
+                    np.asarray(overlap[ispin, 0]).real,
+                )
 
         return {
             "n_spins": n_spins,

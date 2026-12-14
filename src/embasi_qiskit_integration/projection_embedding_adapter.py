@@ -579,8 +579,23 @@ class ProjectionEmbeddingAdapter:
         mu: float = 1.0e6,  # level-shift parameter, paper Eq. 6
         env_eigenvalue_floor: float = _ENV_EIGENVALUE_FLOOR,
         unrestricted: bool = False,
+        spin: int = 0,
     ):
         self.unrestricted = unrestricted
+        # Total 2M_s requested for the active space when the mean field is
+        # spin-paired (``unrestricted=False``).  A restricted reference cannot
+        # host an odd electron count, so an open-shell sector needs an even 2M_s;
+        # the per-spin path reads its sector from EmbASI's A_spin instead.
+        self.spin = int(spin)
+        if self.spin < 0:
+            raise ValueError(f"spin must be non-negative (2M_s); got {spin}")
+        if not self.unrestricted and self.spin % 2:
+            raise ValueError(
+                f"spin={self.spin} cannot be carried by a spin-restricted mean field: "
+                "a closed-shell reference has an even electron count, so an active-space "
+                "M_s sector needs an even 2M_s.  Use --unrestricted True for a "
+                "spin-polarized reference, or an even --spin."
+            )
         projection_kind = getattr(projection, "projection", None)
         if projection_kind != "level-shift":
             # P_B and v_emb are read directly from construct_embedding_potential, so a
@@ -1855,7 +1870,15 @@ class ProjectionEmbeddingAdapter:
         the level shift.  That is the WF-in-DFT problem the paper actually
         solves; projection-based embedding has no notion of an active space.
         The electron count is inferred from ``mo_coeffs_A_LL`` and is never a
-        caller argument -- N_act = 2 * (n_occ^A - n_frozen).
+        caller argument -- N_act = 2 * (n_occ^A - n_frozen).  On a spin-paired
+        reference, :attr:`spin` (``--spin``) may fix a non-singlet M_s sector for
+        the active space without changing N_act: the highest ``spin/2``
+        closed-shell occupied columns are reclassified as the singly occupied
+        block, and the lowest ``spin/2`` virtuals join the alpha-occupied block,
+        so the downfold reports ``(n_alpha, n_beta) = (n_occ + spin/2,
+        n_occ - spin/2)`` while the inactive core stays doubly occupied.  The
+        orbitals stay spin-restricted (one spatial set); only the sector is
+        open-shell, exactly as in a restricted open-shell HF reference.
 
         ``n_frozen_occ`` and ``n_virtual`` exist only to fit a solver budget
         (qubit count, determinant count), which is a property of the solver and
@@ -1904,17 +1927,51 @@ class ProjectionEmbeddingAdapter:
             keep = eps < self._floor  # level shift removes subsystem B
             eps, c = eps[keep], c[:, keep]
 
-        n_occ = self.mo_a_ll.shape[1]  # inferred, never passed in (the ALPHA count)
+        n_occ_mean = self.mo_a_ll.shape[1]  # inferred, never passed in
 
         # Beta occupied count from A_spin, or None for the restricted reading.  `_as_ao_by_mo`
         # keeps only alpha, so the downfold stays spin-RESTRICTED: this fixes the reported
         # *sector*, not the orbitals, making the result ROHF-like rather than UKS-quality.
-        n_occ_b = self._n_occ_b_from_embasi(n_occ)
+        n_occ, n_occ_b = n_occ_mean, self._n_occ_b_from_embasi(n_occ_mean)
+
+        # A spin-paired reference with an explicit open-shell active space: ``--spin`` is
+        # not a property of the mean field (there is none), it fixes the sector the
+        # downfold hands the solver.  Keep A's total electron count fixed at
+        # 2 * n_occ_mean by promoting spin/2 closed-shell occupied orbitals to singly
+        # occupied: alpha grows to n_occ_mean + spin/2 and beta shrinks to
+        # n_occ_mean - spin/2.  The extra alpha columns are the lowest virtuals; the
+        # restricted AVAS builder then reads [n_occ_b, n_occ) as the singly occupied
+        # block and always keeps it active.  The result is ROHF-like: one spatial set
+        # with an asymmetric (n_alpha, n_beta) sector.
+        # Read with a default: stub adapters built for the selector tests predate the
+        # attribute and represent the closed-shell reading.
+        spin = int(getattr(self, "spin", 0))
+        if not getattr(self, "unrestricted", False) and spin:
+            if spin % 2:
+                # Also enforced in __init__, for adapters built through object.__new__.
+                raise ValueError(
+                    f"spin={spin} cannot be carried by a spin-paired reference: a "
+                    "closed-shell mean field has an even electron count, so an active-space "
+                    "M_s sector needs an even 2M_s"
+                )
+            shift = spin // 2
+            n_occ = n_occ_mean + shift
+            n_occ_b = n_occ_mean - shift
+            if n_occ > c.shape[1]:
+                raise ValueError(
+                    f"--spin {spin} needs {shift} extra alpha occupied orbitals, "
+                    f"but subsystem A has only {c.shape[1] - n_occ_mean} virtuals"
+                )
 
         n_virt_total = c.shape[1] - n_occ
         n_virt = n_virt_total if n_virtual is None else min(n_virtual, n_virt_total)
         if not 0 <= n_frozen_occ < n_occ:
             raise ValueError(f"n_frozen_occ={n_frozen_occ} outside [0, {n_occ}) for subsystem A")
+        if n_occ_b is not None and n_frozen_occ > n_occ_b:
+            raise ValueError(
+                f"n_frozen_occ={n_frozen_occ} exceeds the {n_occ_b} doubly occupied "
+                f"orbitals of the open-shell sector (2M_s={n_occ - n_occ_b})"
+            )
 
         if virtual_localizer is not None:
             # SPADE: rotate the virtual block so each rotated virtual carries a
@@ -1939,6 +1996,10 @@ class ProjectionEmbeddingAdapter:
             # cannot rotate the virtual block -- that is the virtual_localizer path
             # above, which is the true SPADE singular-value-gap cut).
             active = np.asarray(selector(c, eps, n_occ), dtype=int)
+            if n_occ_b is not None:
+                # An index selector ranks columns against one Fock and may drop a
+                # singly occupied column; those are never frozen in an ROHF-like sector.
+                active = np.union1d(active, np.arange(n_occ_b, n_occ)).astype(int)
             if n_frozen_occ:
                 active = active[active >= n_frozen_occ]
                 if active.size == 0:
@@ -3679,7 +3740,14 @@ class ProjectionEmbeddingAdapter:
         # `e_two_body` must come back from the same call, not be recomputed as
         # `0.5 tr[d veff]`: that identity holds for the restricted `J - K/2` only, since the
         # exchange self-interaction stops factoring out once the channels have different K.
-        if hasattr(self.ints, "veff_uhf"):
+        if not np.any(dm_core_a) and not np.any(dm_core_b):
+            # No frozen core: the unrestricted J/K fold is exactly zero, so skip both
+            # routes.  A nonzero core goes through veff_uhf, which falls back to the AO
+            # ERIs when the backend has no HF evaluator (SIESTA).
+            veff_in_a = veff_in_b = np.zeros_like(dm_core_a)
+            e_core_two_body = 0.0
+            veff_spin_free = False
+        elif hasattr(self.ints, "veff_uhf"):
             veff_in_a, veff_in_b, e_core_two_body = self.ints.veff_uhf(dm_core_a, dm_core_b)
             veff_spin_free = False
         else:

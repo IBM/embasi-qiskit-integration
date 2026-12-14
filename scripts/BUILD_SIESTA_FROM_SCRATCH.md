@@ -125,7 +125,8 @@ The native script then:
 1. clones `git@gitlab.com:qcomp4dft/dft/siesta.git`, branch `qcomp-5.4-asi`
    (default; `--remote`/`SIESTA_REMOTE`, `--branch`/`SIESTA_BRANCH`);
 2. initializes only the required public submodules;
-3. applies the maintained FFT-reinit patch once, idempotently;
+3. applies the maintained FFT-reinit, multi-rank and collinear-spin patches
+   once, idempotently;
 4. builds the bundled `External/libint` with `MAX_AM_ERI=5` (a distro libint
    built with 7 segfaults in `nao2gto`);
 5. configures and builds SIESTA with `SIESTA_WITH_ASI=ON`,
@@ -170,11 +171,12 @@ build/siesta-native/env.sh                     environment for the test
 ```
 
 The native build also **always** applies
-[`patches/siesta-asi-multirank.patch`](patches/README.md); there is no separate
-serial build.  The same library runs at one rank (no `mpirun`, or
-`mpirun -n 1`) or over N MPI ranks (`SIESTA_ASI_MULTIRANK=1` with
+[`patches/siesta-asi-multirank.patch`](patches/README.md) and
+[`patches/siesta-asi-spin.patch`](patches/README.md); there is no separate
+serial or unpolarized-only build.  The same library runs at one rank (no
+`mpirun`, or `mpirun -n 1`) or over N MPI ranks (`SIESTA_ASI_MULTIRANK=1` with
 `mpirun -n N`; the high-level FCI/Qiskit solve stays on rank 0 and is
-broadcast).  For the structural scan use `run_structural_scan.py --mpi-ranks N`,
+broadcast), and opts into collinear spin with `SIESTA_ASI_SPIN=1`.  For the structural scan use `run_structural_scan.py --mpi-ranks N`,
 or the LSF submitter's `--ranks-per-geometry N`; a stock ASI library built
 elsewhere without the patch still refuses N > 1.  Multi-rank is validated and
 preferred for CPU scans: on

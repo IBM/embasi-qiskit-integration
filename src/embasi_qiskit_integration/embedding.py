@@ -103,27 +103,41 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "tests" / "data"
 
 # --------------------------------------------------------------------------- #
 # CLI
-def _check_shell_consistency(spin: int, unrestricted: bool) -> None:
-    """Refuse a spin state the restricted downfold cannot represent.
+def _check_shell_consistency(spin: int, unrestricted: bool, spin_downfold: bool = False) -> None:
+    """Validate the mean-field / active-space-sector combination before any SCF runs.
 
-    Runs *before* any SCF, so the failure it prevents costs nothing: the restricted path
-    derives ``nelec`` by halving the active electron count, so a doublet would silently
-    become a closed shell with a plausible energy and nothing to flag it.
+    Two representations are supported:
+
+    * ``unrestricted=True`` -- a spin-polarized mean field.  ``spin`` is the
+      whole-system 2M_s, and ``spin_downfold`` selects the per-spin downfold.
+    * ``unrestricted=False`` -- a spin-paired (closed-shell) mean field.  ``spin``
+      is then the active-space M_s sector: the restricted downfold keeps A's
+      electron count fixed and reclassifies ``spin/2`` occupied/virtual columns
+      into a singly occupied block.  ``spin`` must be even, because a closed-shell
+      reference has an even electron count.
 
     A negative ``spin`` is rejected outright, since this reaches us from a
     ``BaseSettings`` field a caller can set freely.
 
     Raises:
-        ValueError: if ``spin != 0`` without ``unrestricted=True``.
+        ValueError: for a negative ``spin``, an odd ``spin`` on a spin-paired
+            reference, or ``spin_downfold=True`` without ``unrestricted=True``.
     """
     if spin < 0:
         raise ValueError(f"spin must be non-negative (2*S = unpaired electrons); got {spin}")
-    if spin != 0 and not unrestricted:
+    if spin_downfold and not unrestricted:
         raise ValueError(
-            f"spin={spin} needs unrestricted=True: the restricted downfold assigns "
-            "n_alpha = n_beta = n_active_electrons // 2, which cannot represent an open "
-            "shell and would return a closed-shell answer for an open-shell system. "
-            "Set unrestricted=True (spin-resolved path), or spin=0."
+            "--spin_downfold needs --unrestricted True: the per-spin downfold takes its "
+            "alpha/beta orbital sets from a spin-polarized mean field.  For an open-shell "
+            "active space on a spin-paired reference, leave --spin_downfold off (--spin "
+            "alone sets the sector)."
+        )
+    if spin != 0 and not unrestricted and spin % 2:
+        raise ValueError(
+            f"spin={spin} cannot be carried by a spin-paired reference: a closed-shell "
+            "mean field has an even electron count, so an active-space M_s sector needs "
+            "an even 2M_s.  Use --unrestricted True for a spin-polarized mean field, or "
+            "an even --spin."
         )
 
 
@@ -307,7 +321,7 @@ def build_adapter(cfg: EmbeddingSetup, *, parallel: bool) -> ProjectionEmbedding
     """
     # Validate the config before importing EmbASI: the import loads mpi4py, which needs
     # an MPI library, and a bad flag should fail the same way with or without one.
-    _check_shell_consistency(cfg.spin, cfg.unrestricted)
+    _check_shell_consistency(cfg.spin, cfg.unrestricted, cfg.spin_downfold)
     if cfg.uno_n_env is not None:
         if cfg.localisation != "UNO-SPADE":
             raise ValueError("--uno_n_env needs --localisation UNO-SPADE")
@@ -360,7 +374,7 @@ def build_adapter(cfg: EmbeddingSetup, *, parallel: bool) -> ProjectionEmbedding
     prepare_projection_embedding(projection)
     integrals = backend.integrals
     return ProjectionEmbeddingAdapter(
-        projection, integrals, mu=cfg.mu, unrestricted=cfg.unrestricted
+        projection, integrals, mu=cfg.mu, unrestricted=cfg.unrestricted, spin=cfg.spin
     )
 
 
@@ -695,6 +709,11 @@ class EmbeddingWorkflow(BaseSettings):
     # --- embedding system (mirrors the EmbASI PySCF example) --- #
     xyz: Path | None = None
     charge: int | None = None  # override the charge derived from the .xyz metadata
+    # Total 2M_s.  With --unrestricted it is the mean field's spin (a non-zero value
+    # forces a UKS/UHF reference); without it, it fixes the active-space sector while
+    # the mean field stays spin-paired (even values only).  In the latter mode the
+    # downfold keeps A's total electron count fixed and reclassifies spin/2 occupied
+    # and virtual columns into a singly occupied block (an ROHF-like reference).
     spin: int = 0
     # Opt in to the spin-resolved embedding path (alpha/beta orbital sets, an
     # ``(h1a, h1b)`` pair).  Off by default: the closed-shell path stays bit-identical,
@@ -716,6 +735,15 @@ class EmbeddingWorkflow(BaseSettings):
     # more diffuse NAOs; 0.1 eV is the ASE/SIESTA default, 0.01-0.05 eV is a
     # tighter near-limit setting.
     siesta_energy_shift: float = 0.1
+    # --qm_code siesta only, spin-polarized mean field (--unrestricted) only: initial
+    # atomic magnetic moments (Bohr magnetons), in the geometry order after the
+    # region-1 sort.  ASE writes them as the DM.InitSpin block; seeding a
+    # broken-symmetry solution (e.g. opposite moments on the two fragments) is what
+    # makes --unrestricted True --spin 0 reach an open-shell solution.
+    siesta_init_magmoms: list[float] | None = None
+    # --qm_code siesta only, --unrestricted only: constrain the total spin 2S with
+    # SIESTA's FixSpin/TotalSpin.
+    siesta_spin_fix: float | None = None
     # --qm_code siesta only: where the AO ERIs come from.  "qcomp" reads QCOMP's
     # stored 4-index file; "df" density-fits them in QCOMP's Gaussian fit basis,
     # avoiding QCOMP's dense ERI reservation on large systems.  The DF auxiliary

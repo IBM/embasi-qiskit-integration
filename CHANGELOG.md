@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changed
+- `--spin` without `--unrestricted` no longer requests a spin-polarized mean field. It
+  fixes the active-space M_s sector while the reference stays spin-paired (even 2M_s
+  only): the restricted downfold keeps A's electron count fixed and reclassifies
+  `spin/2` occupied/virtual columns into a singly occupied block. A spin-polarized mean
+  field now requires `--unrestricted` explicitly, which also keeps
+  `--spin_downfold` tied to a real spin axis.
 - Qiskit is now a core dependency (`qiskit>=1.0`), not part of the `quantum`
   extra: the package's circuit modules import it unconditionally. The
   `quantum` extra now contains only `qiskit-aer`, `qiskit-addon-sqd` and
@@ -26,6 +32,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   and CP-SAT).
 
 ### Added
+- SIESTA ASI collinear-spin support through the maintained
+  `scripts/patches/siesta-asi-spin.patch`, applied by the native build: the two
+  unpolarized guards are relaxed and the five ASI call sites loop over
+  `spin%spinor` (collinear only; non-collinear stays rejected). `SIESTA_ASI_SPIN=1`
+  opts the Python adapter in, `--unrestricted True` writes `Spin collinear`, and the
+  layer evaluators, per-spin density check and fingerprint follow `n_spin=2`. New
+  `--siesta_init_magmoms` (`DM.InitSpin`) and `--siesta_spin_fix`
+  (`FixSpin`/`TotalSpin`) seed and constrain the solution; QCOMP's ERI values are
+  spin-independent, so the WF path needs no ERI change. A stock libsiesta still
+  refuses a polarized mean field with a message pointing at the patch.
 - torch-sci's multi-GPU machinery is used automatically: when no device choice is
   given, the SQD solve selects all visible CUDA devices through torch-sci's
   batch-parallel `devices=` dispatch. New `--torch_sci_devices` and

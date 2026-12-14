@@ -119,6 +119,59 @@ def test_energies_and_uhf_potentials(closed_shell):
     assert e2 == pytest.approx(re2, abs=1e-9)
 
 
+class _JkOnlyEri:
+    """AO-ERI provider exposing only the ``jk`` contraction the exchange fold needs."""
+
+    def __init__(self, tensor: np.ndarray):
+        self._tensor = np.asarray(tensor, dtype=float)
+
+    def jk(self, dm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        dm = np.asarray(dm, dtype=float)
+        return (
+            np.einsum("pqrs,rs->pq", self._tensor, dm, optimize=True),
+            np.einsum("prqs,rs->pq", self._tensor, dm, optimize=True),
+        )
+
+
+def test_veff_uhf_falls_back_to_the_eri_provider_without_an_hf_evaluator():
+    """SIESTA has no pure-HF mean field; its frozen-core fold must come from the ERIs.
+
+    ``--unrestricted`` used to die here with "no exact exchange" as soon as the active
+    space left any orbital in the frozen core, because ``veff_uhf`` only knew the UHF
+    evaluator route even though the QCOMP ERIs supply ``J`` and ``K``.
+    """
+    rng = np.random.default_rng(11)
+    nao = 4
+    eri = rng.normal(size=(nao,) * 4)
+    a = rng.normal(size=(nao, nao))
+    dm_a = a @ a.T / nao
+    dm_b = np.diag([0.7, 0.3, 0.0, 0.0])
+
+    ints = CallbackIntegrals(None, None, None, nao=nao, eri_provider=_JkOnlyEri(eri))
+    v_a, v_b, e_two = ints.veff_uhf(dm_a, dm_b)
+
+    def _j(d: np.ndarray) -> np.ndarray:
+        return np.einsum("pqrs,rs->pq", eri, d)
+
+    def _k(d: np.ndarray) -> np.ndarray:
+        return np.einsum("prqs,rs->pq", eri, d)
+
+    v_a_gt, v_b_gt = _j(dm_a + dm_b) - _k(dm_a), _j(dm_a + dm_b) - _k(dm_b)
+    np.testing.assert_allclose(v_a, v_a_gt, atol=1e-12)
+    np.testing.assert_allclose(v_b, v_b_gt, atol=1e-12)
+    e_gt = 0.5 * (
+        float(np.einsum("ij,ji->", dm_a, v_a_gt)) + float(np.einsum("ij,ji->", dm_b, v_b_gt))
+    )
+    assert e_two == pytest.approx(e_gt, abs=1e-12)
+    # The channels really differ, so this is not accidentally the restricted fold.
+    assert not np.allclose(v_a, v_b)
+
+    # Without an ERI provider there is genuinely no exact exchange: keep refusing.
+    bare = CallbackIntegrals(None, None, None, nao=nao)
+    with pytest.raises(MissingCapabilityError):
+        bare.veff_uhf(dm_a, dm_b)
+
+
 def test_open_shell_spin_pair_potentials(open_shell):
     direct, cb = open_shell
     assert cb.ll_spin_resolved is direct.ll_spin_resolved is True

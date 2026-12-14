@@ -1,0 +1,170 @@
+diff --git a/Src/asi_interface/asi_libcalls.F90 b/Src/asi_interface/asi_libcalls.F90
+index 90b4aac2b..530c196ec 100644
+--- a/Src/asi_interface/asi_libcalls.F90
++++ b/Src/asi_interface/asi_libcalls.F90
+@@ -87,8 +87,12 @@ contains
+     call siesta_asi_redirect_output(c_string(outputfilename))
+     call siesta_set_handlers()
+     call siesta_init(skip_cmdargs=.true.)
+-    if (.not. gamma_scf .or. .not. spin%none) &
+-      error stop "ASI requires unpolarized Gamma sampling"
++    ! ASI supports unpolarized and collinear spin; non-collinear (spinor)
++    ! matrices are complex and are not wired through the real callbacks.
++    if (.not. gamma_scf) &
++      error stop "ASI requires Gamma-point sampling"
++    if (spin%spinor > 2) &
++      error stop "ASI supports unpolarized or collinear spin only"
+     if (no_s /= no_u) &
+       error stop "ASI does not yet support an auxiliary supercell"
+     if (isolve /= SOLVE_DIAGON .or. mix_charge .or. TSmode) &
+diff --git a/Src/siesta_forces.F90 b/Src/siesta_forces.F90
+index f67db22d4..ff52e24c6 100644
+--- a/Src/siesta_forces.F90
++++ b/Src/siesta_forces.F90
+@@ -146,6 +146,7 @@ contains
+     logical :: first_scf, SCFconverged
+ #ifdef SIESTA__ASI
+     logical :: asi_imported
++    integer :: asi_ispin
+     !> Full dense buffer for the multi-rank ASI bridge.
+     real(dp), allocatable, target :: asi_dense(:,:)
+ #endif
+@@ -200,30 +201,39 @@ contains
+        call state_init( istep )
+ #ifdef SIESTA__ASI
+        if (asi_global_state%active) then
+-          if (.not. gamma_scf .or. .not. spin%none .or. no_s /= no_u) &
+-             call die('ASI requires real, unpolarized Gamma matrices without auxiliary cells')
++          if (.not. gamma_scf .or. spin%spinor > 2 .or. no_s /= no_u) &
++             call die('ASI requires real Gamma matrices without auxiliary cells; '&
++                      //'spin-polarized runs must be collinear')
+           ! The ASI callbacks always receive full matrices.  The sparse rows are
+           ! block-distributed across MPI ranks, so gather before exporting and
+-          ! scatter imported matrices back into the local rows.
++          ! scatter imported matrices back into the local rows.  Each callback is
++          ! invoked once per (k-point, spin) pair; this path has one Gamma point,
++          ! so ispin is the only index that varies.
+           call asi_gather_matrix(S, 1.0_dp, asi_dense)
+-          call Siesta_ASI_Callbacks%invoke_overlap_dense_real( &
+-               1_c_int, 1_c_int, no_u, asi_dense)
++          do asi_ispin = 1, spin%spinor
++             call Siesta_ASI_Callbacks%invoke_overlap_dense_real( &
++                  1_c_int, asi_ispin, no_u, asi_dense)
++          end do
+           ! new_DM has allocated/initialized Dscf. Import before setup_H0 and H[rho].
+           if (.not. allocated(asi_dense)) allocate(asi_dense(no_u,no_u))
+-          asi_dense = 0.0_dp
+-          call Siesta_ASI_Callbacks%invoke_dm_init_dense_real( &
+-               1_c_int, 1_c_int, no_u, asi_dense, imported=asi_imported)
+-          if (asi_imported) then
+-             ! The callback data is authoritative on rank 0; the other ranks
+-             ! need the same full matrix before scattering their local rows.
+-             call asi_broadcast_matrix(asi_dense)
+-             call asi_scatter_matrix(asi_dense, 1.0_dp, Dscf(:,1))
+-             asi_global_state%dm_import_count = asi_global_state%dm_import_count + 1
+-          end if
++          do asi_ispin = 1, spin%spinor
++             asi_dense = 0.0_dp
++             call Siesta_ASI_Callbacks%invoke_dm_init_dense_real( &
++                  1_c_int, asi_ispin, no_u, asi_dense, imported=asi_imported)
++             if (asi_imported) then
++                ! The callback data is authoritative on rank 0; the other ranks
++                ! need the same full matrix before scattering their local rows.
++                call asi_broadcast_matrix(asi_dense)
++                call asi_scatter_matrix(asi_dense, 1.0_dp, Dscf(:,asi_ispin))
++                asi_global_state%dm_import_count = asi_global_state%dm_import_count + 1
++             end if
++          end do
+           ! Expose the actual initial density as the first item in a requested history.
+-          call asi_gather_matrix(Dscf(:,1), 1.0_dp, asi_dense)
+-          call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
+-               1_c_int, 1_c_int, no_u, asi_dense)
++          do asi_ispin = 1, spin%spinor
++             call asi_gather_matrix(Dscf(:,asi_ispin), 1.0_dp, asi_dense)
++             call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
++                  1_c_int, asi_ispin, no_u, asi_dense)
++          end do
+        end if
+ #endif
+ #ifdef SIESTA__HYBRIDXC
+@@ -453,9 +463,11 @@ contains
+              call compute_scf_dm(iscf)
+ #ifdef SIESTA__ASI
+              if (asi_global_state%active) then
+-                call asi_gather_matrix(Dscf(:,1), 1.0_dp, asi_dense)
+-                call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
+-                     1_c_int, 1_c_int, no_u, asi_dense)
++                do asi_ispin = 1, spin%spinor
++                   call asi_gather_matrix(Dscf(:,asi_ispin), 1.0_dp, asi_dense)
++                   call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
++                        1_c_int, asi_ispin, no_u, asi_dense)
++                end do
+              end if
+ #endif
+ 
+@@ -474,9 +486,11 @@ contains
+              call compute_scf_dm(iscf)
+ #ifdef SIESTA__ASI
+              if (asi_global_state%active) then
+-                call asi_gather_matrix(Dscf(:,1), 1.0_dp, asi_dense)
+-                call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
+-                     1_c_int, 1_c_int, no_u, asi_dense)
++                do asi_ispin = 1, spin%spinor
++                   call asi_gather_matrix(Dscf(:,asi_ispin), 1.0_dp, asi_dense)
++                   call Siesta_ASI_Callbacks%invoke_dm_dense_real( &
++                        1_c_int, asi_ispin, no_u, asi_dense)
++                end do
+              end if
+ #endif
+ 
+@@ -817,7 +831,8 @@ contains
+ 
+ #ifdef SIESTA__ASI
+       ! Local variables
+-      real(dp), allocatable :: base_h(:)
++      integer :: asi_ispin
++      real(dp), allocatable :: base_h(:,:)
+ #endif
+ 
+       ! -----------------------------------------------------------------------
+@@ -825,24 +840,29 @@ contains
+ #ifdef SIESTA__ASI
+       if (asi_global_state%active) then
+         ! SIESTA stores H in Rydberg; the ASI ABI uses Hartree, hence the 0.5
+-        ! gather scale and the 2.0 scatter scale.
+-        call asi_gather_matrix(H(:,1), 0.5_dp, asi_dense)
++        ! gather scale and the 2.0 scatter scale.  Each spin channel is a separate
++        ! (k-point, spin) callback invocation.
+         if (associated(Siesta_ASI_Callbacks%modify_hamiltonian_callback)) then
+           ! Keep the embedding correction out of the mixing history.
+-          allocate(base_h, source=H(:,1))
+-          call Siesta_ASI_Callbacks%invoke_modify_hamiltonian_dense_real( &
+-            1_c_int, 1_c_int, no_u, asi_dense)
+-          ! Make all ranks use rank 0's correction before updating their rows.
+-          call asi_broadcast_matrix(asi_dense)
+-          call asi_scatter_matrix(asi_dense, 2.0_dp, H(:,1))
++          allocate(base_h, source=H(:,1:spin%spinor))
+         end if
+-        call Siesta_ASI_Callbacks%invoke_hamiltonian_dense_real( &
+-          1_c_int, 1_c_int, no_u, asi_dense)
++        do asi_ispin = 1, spin%spinor
++          call asi_gather_matrix(H(:,asi_ispin), 0.5_dp, asi_dense)
++          if (associated(Siesta_ASI_Callbacks%modify_hamiltonian_callback)) then
++            call Siesta_ASI_Callbacks%invoke_modify_hamiltonian_dense_real( &
++              1_c_int, asi_ispin, no_u, asi_dense)
++            ! Make all ranks use rank 0's correction before updating their rows.
++            call asi_broadcast_matrix(asi_dense)
++            call asi_scatter_matrix(asi_dense, 2.0_dp, H(:,asi_ispin))
++          end if
++          call Siesta_ASI_Callbacks%invoke_hamiltonian_dense_real( &
++            1_c_int, asi_ispin, no_u, asi_dense)
++        end do
+       end if
+ #endif
+       call compute_DM(iteration)
+ #ifdef SIESTA__ASI
+-      if (allocated(base_h)) H(:,1) = base_h
++      if (allocated(base_h)) H(:,1:spin%spinor) = base_h
+ #endif
+ 
+     end subroutine compute_scf_dm

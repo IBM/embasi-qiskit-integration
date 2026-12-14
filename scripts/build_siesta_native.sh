@@ -23,6 +23,10 @@ MAINTAINED_PATCH="$REPO_ROOT/scripts/patches/siesta-asi-embasi-fixes.patch"
 # in the Python adapter) when upstream SIESTA's ASI interface gathers its
 # block-distributed matrices itself; see scripts/patches/README.md.
 MULTIRANK_PATCH="$REPO_ROOT/scripts/patches/siesta-asi-multirank.patch"
+# TODO(asi-spin-patch): drop this patch (and the SIESTA_ASI_SPIN gate in the
+# Python adapter) when upstream SIESTA's ASI interface loops its callbacks over
+# spin%spinor itself; see scripts/patches/README.md.
+SPIN_PATCH="$REPO_ROOT/scripts/patches/siesta-asi-spin.patch"
 PARALLEL_NETCDF_HELPER="$SCRIPT_DIR/build_parallel_netcdf.sh"
 
 DEFAULT_REMOTE="git@gitlab.com:qcomp4dft/dft/siesta.git"
@@ -725,12 +729,22 @@ apply_patch() {
     fi
 }
 
-apply_patch "$MAINTAINED_PATCH" "maintained ASI FFT reinit fix"
-apply_patch "$MULTIRANK_PATCH" "ASI multi-rank matrix bridge"
+# The spin patch is the last in the series and sits inside the multi-rank
+# hunks, so the multi-rank patch alone is no longer cleanly reversible once
+# the spin patch is present.  Probe the last patch first: if it reverses, the
+# whole series is applied and every per-patch probe would only misreport it.
+if git -C "$SRC" apply --reverse --check "$SPIN_PATCH" >/dev/null 2>&1; then
+    log "Patch series already applied (ASI spin bridge present)"
+else
+    apply_patch "$MAINTAINED_PATCH" "maintained ASI FFT reinit fix"
+    apply_patch "$MULTIRANK_PATCH" "ASI multi-rank matrix bridge"
+    apply_patch "$SPIN_PATCH" "ASI collinear-spin bridge"
+fi
 
 SOURCE_DIFF_HASH=$(git -C "$SRC" diff HEAD -- Src | hash_stdin)
 MAIN_PATCH_HASH=$(hash_file "$MAINTAINED_PATCH")
 MULTIRANK_PATCH_HASH=$(hash_file "$MULTIRANK_PATCH")
+SPIN_PATCH_HASH=$(hash_file "$SPIN_PATCH")
 
 # ---------------------------------------------------------------------------
 # Clean / build directories
@@ -832,6 +846,7 @@ source_commit=$SRC_COMMIT
 source_diff_sha256=$SOURCE_DIFF_HASH
 maintained_patch_sha256=$MAIN_PATCH_HASH
 multirank_patch_sha256=$MULTIRANK_PATCH_HASH
+spin_patch_sha256=$SPIN_PATCH_HASH
 libint_commit=$LIBINT_COMMIT
 libint_install=$LIBINT_INSTALL
 install_prefix=$INSTALL_PREFIX
