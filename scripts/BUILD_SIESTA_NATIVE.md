@@ -16,16 +16,19 @@ BUILD_SHARED_LIBS=ON  MPI  ScaLAPACK  NetCDF  FFTW
 bundled External/libint with MAX_AM_ERI=5
 ```
 
-The build applies `scripts/patches/siesta-asi-embasi-fixes.patch` (FFT reinit)
-and `scripts/patches/siesta-asi-multirank.patch` (multi-rank ASI) idempotently;
-the SIESTA branch itself is never modified.  The multi-rank patch is **always**
-applied -- there is no separate serial build.  The same library runs at one
-rank (no `mpirun`, or `mpirun -n 1`) or over N ranks under `mpirun`.
+The build applies three patches idempotently:
+`scripts/patches/siesta-asi-embasi-fixes.patch` (FFT reinit),
+`scripts/patches/siesta-asi-multirank.patch` (multi-rank ASI), and
+`scripts/patches/siesta-asi-spin.patch` (collinear spin); the SIESTA branch
+itself is never modified.  The multi-rank and spin patches are **always**
+applied -- there is no separate serial or unpolarized-only build.  The same
+library runs at one rank (no `mpirun`, or `mpirun -n 1`) or over N ranks under
+`mpirun`; it stays unpolarized unless the Python adapter opts into collinear
+spin with `SIESTA_ASI_SPIN=1`.
 
 It produces `libsiesta.so` (Linux) or `libsiesta.dylib` (macOS) for EmbASI's
 in-process ASI driver.  SIESTA is **not** installed as a Python package and the
-script never runs pip.  The maintained FFT-reinit patch is applied
-idempotently.  Parallel NetCDF is required.
+script never runs pip.  Parallel NetCDF is required.
 
 ## Prerequisites
 

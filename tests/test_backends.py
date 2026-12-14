@@ -502,11 +502,35 @@ def test_refused_qm_code_reports_its_reason_before_embasi_is_imported(monkeypatc
     monkeypatch.setattr(builtins, "__import__", no_embasi)
     # A refused SIESTA configuration must fail with its own reason, not the
     # mpi4py/EmbASI import error (--xc_hl HF is now the WF route, so use spin).
-    with pytest.raises(NotImplementedError, match="unpolarized"):
+    with pytest.raises(NotImplementedError, match="SIESTA_ASI_SPIN"):
         build_adapter(
             EmbeddingWorkflow(_cli_parse_args=False, qm_code="siesta", spin=1, unrestricted=True),
             parallel=False,
         )
+
+
+def test_pyscf_mean_field_is_paired_unless_unrestricted():
+    """--spin alone sets the active-space sector; it must not turn the reference into UKS."""
+    from ase.build import molecule
+
+    from embasi_qiskit_integration.backends.pyscf import _pyscf_mean_fields, is_spin_resolved
+
+    cfg = SimpleNamespace(
+        spin=2,
+        unrestricted=False,
+        basis="sto-3g",
+        xc_ll="PBE",
+        xc_hl="HF",
+        scf_max_cycle=None,
+    )
+    mol, mf_ll, _mf_hl = _pyscf_mean_fields(molecule("H2O"), 0, cfg)
+    assert mol.spin == 0
+    assert not is_spin_resolved(mf_ll)
+
+    cfg.unrestricted = True
+    mol, mf_ll, _mf_hl = _pyscf_mean_fields(molecule("H2O"), 0, cfg)
+    assert mol.spin == 2
+    assert is_spin_resolved(mf_ll)
 
 
 def test_make_backend_refuses_an_unknown_code():

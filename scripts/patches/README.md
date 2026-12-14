@@ -200,6 +200,58 @@ on the same node (`cccxc520`):
 
 The LSF logs are kept under `analysis/multirank-test/` (git-ignored).
 
+## Collinear-spin ASI bridge (`siesta-asi-spin.patch`)
+
+A stock SIESTA ASI interface is unpolarized: `ASI_init` aborts on
+`spin%none == false` (`Src/asi_interface/asi_libcalls.F90`) and
+`siesta_forces` rejects it again before the callbacks
+(`Src/siesta_forces.F90`).  Every ASI call site also hardcodes
+`1_c_int, 1_c_int` and `Dscf(:,1)`/`H(:,1)`, i.e. spin channel 1 only.
+
+The rest of the stack is already spin-resolved:
+
+- the ASI ABI's callbacks take one-based `iK, iS`, and
+  `ASI_get_nspin()` returns `spin%spinor` (1 unpolarized, 2 collinear);
+- `asi4py` stores matrices keyed by `(iK, iS)`;
+- EmbASI's `ham_saving_callback`/`dm_saving_callback`/`ovlp_saving_callback`
+  convert to zero-based `(PiS, PiK)` and `SpinKpointArray` is built for
+  `n_spins = ASI_get_nspin()`;
+- QCOMP's `eri_indx`/`eri_vals` are spin-independent (`n_spin` only dimensions
+  `hfx_matrix`), so the Python ERI provider needs no change.
+
+`siesta-asi-spin.patch` is applied idempotently by
+`scripts/build_siesta_native.sh` after the multi-rank patch.  It:
+
+- replaces both unpolarized guards with a `spin%spinor > 2` rejection (collinear
+  spin is supported; non-collinear/spin-orbit matrices are complex and stay out
+  of scope);
+- loops each of the five ASI call sites over `asi_ispin = 1, spin%spinor`,
+  passes `asi_ispin` in the `iS` slot, and gathers/scatters
+  `Dscf(:,asi_ispin)` / `H(:,asi_ispin)`;
+- keeps the modify-H base copy per channel (`base_h(:,:)`).
+
+The Python adapter enables the path only with `SIESTA_ASI_SPIN=1` (the native
+build always contains the patch; a stock `libsiesta` built elsewhere does not).
+`--unrestricted True` selects a `Spin collinear` mean field; seeding it uses
+`--siesta_init_magmoms` (ASE writes the values as `DM.InitSpin`) and, for a
+fixed total spin, `--siesta_spin_fix` (`FixSpin`/`TotalSpin`, with `TotalSpin`
+in units of `2S`).  A `--spin` value *without* `--unrestricted` needs no patch:
+the mean field stays unpolarized and only the restricted downfold's active-space
+sector is open shell.
+
+Removal condition: delete this patch when upstream SIESTA's ASI interface loops
+its callbacks over `spin%spinor` itself and relaxes the unpolarized guards.
+Removal checklist (grep `TODO(asi-spin-patch)`):
+
+- delete `siesta-asi-spin.patch` and its application in
+  `build_siesta_native.sh` (`SPIN_PATCH`, `SPIN_PATCH_HASH`,
+  `spin_patch_sha256`);
+- remove the `SIESTA_ASI_SPIN` gate from
+  `src/embasi_qiskit_integration/backends/siesta.py`;
+- drop the `spin%spinor` caveat from that backend's docstring.
+
 `TODO(siesta-asi-embasi-fixes)`: delete this directory's FFT patch and build
 notes once the reinit fix is upstreamed; `TODO(asi-multirank-patch)`: delete the
-multi-rank patch and its gates once upstream ASI supports distributed matrices.
+multi-rank patch and its gates once upstream ASI supports distributed matrices;
+`TODO(asi-spin-patch)`: delete the spin patch and its `SIESTA_ASI_SPIN` gate
+once upstream ASI loops over spin channels.

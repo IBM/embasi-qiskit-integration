@@ -136,6 +136,27 @@ def test_adapter_maps_directives_to_siesta_fdf(siesta_env):
         adapter.set_ghost_atoms(None, calc, [True])
 
 
+def test_siesta_calculator_writes_collinear_spin_and_fixspin(siesta_env, tmp_path):
+    cfg = make_cfg(tmp_path, unrestricted=True, spin=2, siesta_spin_fix=2)
+    calc = S.siesta_calculator(cfg, xc="PBE", directory=".", require_asi=True)
+    fdf = calc.parameters["fdf_arguments"]
+    assert calc.parameters["spin"] == "collinear"
+    assert fdf["FixSpin"] is True
+    assert fdf["TotalSpin"] == 2.0
+
+
+def test_siesta_calculator_rejects_a_mismatched_spin_fix(siesta_env, tmp_path):
+    cfg = make_cfg(tmp_path, unrestricted=True, spin=0, siesta_spin_fix=2)
+    with pytest.raises(ValueError, match="must equal"):
+        S.siesta_calculator(cfg, xc="PBE", directory=".", require_asi=True)
+
+
+def test_siesta_calculator_rejects_spin_fix_on_a_paired_reference(siesta_env, tmp_path):
+    cfg = make_cfg(tmp_path, unrestricted=False, spin=2, siesta_spin_fix=2)
+    with pytest.raises(ValueError, match="needs --unrestricted"):
+        S.siesta_calculator(cfg, xc="PBE", directory=".", require_asi=True)
+
+
 # TODO(embasi-siesta-shim): remove/port with this module.
 def test_noscf_fdf_logs_energy_at_imported_density(siesta_env):
     """The non-SCF fdf must make ``total.log``'s energy terms use the input density.
@@ -442,11 +463,38 @@ def test_build_backend_requires_asi(siesta_env, monkeypatch, tmp_path):
         S.build_siesta_backend(molecule("H2O"), 0, make_cfg(tmp_path))
 
 
-def test_build_backend_refuses_spin(siesta_env, tmp_path):
+def test_build_backend_refuses_a_polarized_mean_field(siesta_env, tmp_path):
     from ase.build import molecule
 
-    with pytest.raises(NotImplementedError, match="unpolarized"):
-        S.build_siesta_backend(molecule("H2O"), 0, make_cfg(tmp_path, spin=1))
+    with pytest.raises(NotImplementedError, match="SIESTA_ASI_SPIN"):
+        S.build_siesta_backend(molecule("H2O"), 0, make_cfg(tmp_path, unrestricted=True))
+
+
+def test_build_backend_allows_an_open_shell_active_space(siesta_env, tmp_path):
+    """--spin without --unrestricted keeps the mean field unpolarized: no ASI patch."""
+    from ase.build import molecule
+
+    backend = S.build_siesta_backend(molecule("H2O"), 0, make_cfg(tmp_path, spin=2))
+    assert backend.integrals.ll_spin_resolved is False
+
+
+def test_build_backend_seeds_a_polarized_mean_field(siesta_env, monkeypatch, tmp_path):
+    from ase.build import molecule
+
+    monkeypatch.setenv("SIESTA_ASI_SPIN", "1")
+    atoms = molecule("H2O")
+    backend = S.build_siesta_backend(
+        atoms,
+        0,
+        make_cfg(
+            tmp_path,
+            unrestricted=True,
+            spin=2,
+            siesta_init_magmoms=[1.0, -1.0, 0.0],
+        ),
+    )
+    assert backend.integrals.ll_spin_resolved is True
+    assert list(atoms.get_initial_magnetic_moments()) == [1.0, -1.0, 0.0]
 
 
 def test_build_backend_refuses_multi_rank(monkeypatch, tmp_path):

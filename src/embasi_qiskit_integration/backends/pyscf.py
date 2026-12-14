@@ -523,15 +523,19 @@ def _pyscf_mean_fields(atoms: Any, charge: int, cfg: Any) -> tuple[Any, Any, Any
     import pyscf
     from pyscf.pbc.tools.pyscf_ase import ase_atoms_to_pyscf
 
+    # A spin-polarized MEAN FIELD is requested by --unrestricted, not by --spin alone.
+    # Without --unrestricted, --spin fixes the active-space sector while the reference
+    # stays spin-paired (RKS/RHF), so its Mole must be a singlet.  With --unrestricted,
+    # the Mole carries cfg.spin and PySCF's UKS exposes the spin axis EmbASI threads
+    # through SPADE (n_spins > 1).
+    mol_spin = int(cfg.spin) if cfg.unrestricted else 0
     mol = pyscf.M(
         atom=ase_atoms_to_pyscf(atoms),
         basis=cfg.basis,
         charge=charge,
-        spin=cfg.spin,
+        spin=mol_spin,
     )
-    # A non-zero spin needs an unrestricted low level; PySCF's UKS carries the
-    # spin axis EmbASI already threads through SPADE (n_spins > 1).
-    if cfg.spin != 0 or cfg.unrestricted:
+    if cfg.unrestricted:
         mf_ll = mol.UKS(xc=cfg.xc_ll)
         mf_hl = mol.UKS(xc=cfg.xc_hl)
     else:

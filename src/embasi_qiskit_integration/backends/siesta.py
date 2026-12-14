@@ -56,10 +56,14 @@ TODO(embasi-siesta-shim): remove the shim install below and the
 ``write_input`` for non-Aims calculators.  The ASI calculator construction,
 ``probe_basis_asi`` and the QCOMP ERI provider are permanent and stay.
 
-**ASI constraints** (enforced from ``Src/asi_interface/asi_libcalls.F90``): one MPI
-rank, unpolarized Gamma-point sampling, no auxiliary supercell, diagonalization and
-DM/H mixing only, and at least one SCF iteration.  ``--spin``/``--unrestricted`` and
-multi-rank runs are refused here rather than aborting inside Fortran.
+**ASI constraints** (enforced from ``Src/asi_interface/asi_libcalls.F90``): Gamma-point
+sampling, no auxiliary supercell, diagonalization and DM/H mixing only, and at least
+one SCF iteration.  Stock ASI is unpolarized.
+``scripts/patches/siesta-asi-spin.patch`` adds collinear spin and
+``SIESTA_ASI_SPIN=1`` enables it.  A spin-polarized mean field (``--unrestricted``) is
+refused without that patch; ``--spin`` alone fixes only the active-space sector and
+runs on the unpolarized interface.  Multi-rank runs need
+``SIESTA_ASI_MULTIRANK=1`` and the multirank patch.
 """
 
 from __future__ import annotations
@@ -424,9 +428,12 @@ def siesta_calculator(
     ``ASI_init("siesta.fdf")`` there.  A per-level absolute path would put the
     fdf where SIESTA never looks.
 
-    SIESTA's ASI flavour is unpolarized Gamma-point only; ``Spin.Fix`` is
-    deliberately not written.  ``DM.UseSaveDM`` is off so a stale ``.DM`` in a
-    reused work directory cannot override the density EmbASI imports.
+    The calculator writes ``Spin non-polarized`` for a spin-paired reference and
+    ``Spin collinear`` for ``--unrestricted`` (which needs the ASI spin patch).
+    ``DM.InitSpin`` follows the Atoms object's initial magnetic moments (see
+    ``--siesta_init_magmoms``); ``--siesta_spin_fix`` writes ``FixSpin``/``TotalSpin``.
+    ``DM.UseSaveDM`` is off so a stale ``.DM`` in a reused work directory cannot
+    override the density EmbASI imports.
 
     With ``qcomp_eris``, add the fdf options that make SIESTA-QCOMP write the AO
     ERIs to ``qcomp_eris.nc`` in the ASI work directory.  ``HFX.TruncateDM False``
@@ -468,6 +475,22 @@ def siesta_calculator(
     }
     if max_scf_cycles is not None:
         fdf_arguments["MaxSCFIterations"] = int(max_scf_cycles)
+    spin_fix = getattr(cfg, "siesta_spin_fix", None)
+    if spin_fix is not None:
+        if not getattr(cfg, "unrestricted", False):
+            raise ValueError(
+                "--siesta_spin_fix needs --unrestricted True: a spin-paired reference "
+                "has no total spin to fix"
+            )
+        configured = float(getattr(cfg, "spin", 0))
+        if abs(float(spin_fix) - configured) > 1e-8:
+            raise ValueError(
+                f"--siesta_spin_fix {spin_fix!r} must equal --spin {configured!r}: "
+                "both are 2M_s, and a mismatch would describe two different sectors"
+            )
+        # SIESTA's TotalSpin is 2S (twice the spin), FixSpin turns the constraint on.
+        fdf_arguments["FixSpin"] = True
+        fdf_arguments["TotalSpin"] = float(spin_fix)
     if qcomp_eris and gaussian_fit:
         raise ValueError("qcomp_eris and gaussian_fit are alternative QCOMP workflows")
     if qcomp_eris:
@@ -485,7 +508,8 @@ def siesta_calculator(
         basis_set=getattr(cfg, "siesta_basis", "DZP"),
         mesh_cutoff=float(getattr(cfg, "siesta_mesh_cutoff", 200.0)) * 13.605693122994,  # Ry->eV
         energy_shift=float(getattr(cfg, "siesta_energy_shift", 0.1)),  # eV
-        spin="non-polarized",
+        # "collinear" is ASE's spelling of SIESTA's SpinPolarized.
+        spin="collinear" if getattr(cfg, "unrestricted", False) else "non-polarized",
         pseudo_path=pseudo,
         # Symlinks default to True on POSIX; some shared/container filesystems
         # reject them, and SIESTA then dies with "Pseudopotential file not found".
@@ -816,6 +840,10 @@ def nuclear_repulsion(atoms: Any) -> float:
         "siesta_energy_shift": 0.1,
         "siesta_eri": "qcomp",
         "siesta_df_auxbasis": None,
+        # Spin-polarized mean field only: initial atomic moments (DM.InitSpin) and a
+        # fixed total spin (FixSpin/TotalSpin).  Both are inert for an unpolarized run.
+        "siesta_init_magmoms": None,
+        "siesta_spin_fix": None,
     },
 )
 def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
@@ -850,13 +878,20 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
             f"--basis {cfg.basis!r} is a Gaussian basis and has no effect with --qm_code "
             "siesta; set SIESTA's numerical-orbital basis with --siesta_basis (SZ/DZ/DZP...)"
         )
-    # ASI_init rejects these inside Fortran with an opaque `error stop`; refuse
-    # them here while we can still name the workflow flag.
-    if cfg.spin != 0 or cfg.unrestricted:
+    # A spin-polarized MEAN FIELD is requested by --unrestricted.  Stock SIESTA's ASI
+    # interface aborts on one (asi_libcalls.F90, siesta_forces.F90);
+    # scripts/patches/siesta-asi-spin.patch relaxes those guards and loops the ASI
+    # callbacks over spin%spinor.  --spin alone is fine on an unpolarized mean field:
+    # it fixes the active-space sector (the restricted downfold reclassifies columns).
+    spin_polarized = bool(getattr(cfg, "unrestricted", False))
+    if spin_polarized and os.environ.get("SIESTA_ASI_SPIN") != "1":
         raise NotImplementedError(
-            "--qm_code siesta supports unpolarized Gamma-point sampling only: SIESTA's "
-            "ASI interface aborts for any spin-polarized run (asi_libcalls.F90). "
-            "Use --spin 0, or a spin-capable backend."
+            "--qm_code siesta: --unrestricted requests a spin-polarized mean field, and "
+            "stock SIESTA's ASI interface aborts on one (asi_libcalls.F90).  Build "
+            "libsiesta with scripts/patches/siesta-asi-spin.patch and set "
+            "SIESTA_ASI_SPIN=1.  For an open-shell active space on a spin-paired "
+            "reference, leave --unrestricted/--spin_downfold off: --spin alone sets "
+            "the sector and needs no patch."
         )
     # TODO(asi-multirank-patch): remove this gate when stock SIESTA ASI gathers
     # its distributed matrices itself; see scripts/patches/README.md.
@@ -892,6 +927,20 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
     if eri_mode == "qcomp" and getattr(cfg, "siesta_df_auxbasis", None) is not None:
         raise ValueError("--siesta_df_auxbasis only applies with --siesta_eri df")
     ensure_vacuum_cell(atoms)
+    magmoms = getattr(cfg, "siesta_init_magmoms", None)
+    if magmoms is not None:
+        if not spin_polarized:
+            raise ValueError(
+                "--siesta_init_magmoms needs --unrestricted True: a spin-paired "
+                "reference has no alpha/beta channels to seed"
+            )
+        moments = [float(x) for x in magmoms]
+        if len(moments) != len(atoms):
+            raise ValueError(
+                f"--siesta_init_magmoms has {len(moments)} entries for {len(atoms)} atoms "
+                "(the geometry order after the region-1 sort)"
+            )
+        atoms.set_initial_magnetic_moments(moments)
     workdir = Path(getattr(cfg, "siesta_workdir", None) or "siesta_calc")
     calc_ll = siesta_calculator(
         cfg,
@@ -910,8 +959,12 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
         max_scf_cycles=getattr(cfg, "scf_max_cycle", None),
         require_asi=True,
     )
-    ev_ll = LayerEvaluator(atoms, calc_ll, n_spin=1, label=str(workdir / "eval_ll"))
-    ev_hl = LayerEvaluator(atoms, calc_hl, n_spin=1, label=str(workdir / "eval_hl"))
+    ev_ll = LayerEvaluator(
+        atoms, calc_ll, n_spin=2 if spin_polarized else 1, label=str(workdir / "eval_ll")
+    )
+    ev_hl = LayerEvaluator(
+        atoms, calc_hl, n_spin=2 if spin_polarized else 1, label=str(workdir / "eval_hl")
+    )
     n_basis, basis_atoms = probe_basis_asi(
         atoms, calc_ll, directory=workdir / "basis_probe", lib_path=lib_path
     )
@@ -946,12 +999,12 @@ def build_siesta_backend(atoms: Any, charge: int, cfg: Any) -> QMBackend:
             "basis": f"siesta:{getattr(cfg, 'siesta_basis', 'DZP')}",
             "natm": len(atoms),
             "charge": int(charge),
-            "spin": 0,
+            "spin": int(getattr(cfg, "spin", 0)) if spin_polarized else 0,
             "atom_coords": np.asarray(atoms.get_positions(), dtype=float),
             "atom_symbols": symbols,
             "xc_hl": "HF",
         },
-        ll_spin_resolved=False,
+        ll_spin_resolved=spin_polarized,
         eri_provider=eri_provider,
         cheap_evaluations=False,  # every evaluation is a full SIESTA run
         # The WF downfold needs veff_ll(dm) at arbitrary densities; SIESTA can
