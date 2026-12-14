@@ -154,7 +154,8 @@ class CallbackIntegrals:
         eval_hl: evaluator for the high-level calculator (``calc_base_hl``).
         eval_hf: evaluator for an *unrestricted Hartree-Fock* calculator on the same
             system and basis, used for ``veff_hf`` / ``get_k`` / ``veff_uhf``.  ``None``:
-            the code cannot do exact exchange, and ``exact_exchange`` is not declared.
+            no pure-HF mean field; exact exchange, when the ERI provider has ``jk``, is
+            taken from the AO ERIs instead (and ``exact_exchange`` is still declared).
         nao: number of AO basis functions (sizes the zero-density evaluation).
         basis_atoms: AO-to-atom map, ``(nao,)``; ``None`` if the code reports none.
         ao_labels: ``(atom, element, shell, m)`` per AO, if the code reports them.
@@ -425,8 +426,22 @@ class CallbackIntegrals:
         return j - 0.5 * k
 
     def veff_uhf(self, dm_a, dm_b) -> tuple[np.ndarray, np.ndarray, float]:
+        """Unrestricted ``J[dm_a + dm_b] - K[dm_sigma]``, from the UHF evaluator or ERIs.
+
+        Coulomb is a functional of the total density and exchange couples like spins only,
+        so the two channels differ whenever their densities do.  A code with no pure-HF
+        mean field (SIESTA) still supplies both through its AO ERIs, which is what the
+        frozen-core fold of the per-spin downfold needs.
+        """
         d_a, d_b = np.asarray(dm_a), np.asarray(dm_b)
-        v_a, v_b = self._hf_pair(d_a, d_b)
+        if self._eval_hf is not None:
+            v_a, v_b = self._hf_pair(d_a, d_b)
+        else:
+            # No HF evaluator: J comes from the total density, K from each channel.
+            j_total, _ = self._eri_jk(d_a + d_b)
+            _j_a, k_a = self._eri_jk(d_a)
+            _j_b, k_b = self._eri_jk(d_b)
+            v_a, v_b = j_total - k_a, j_total - k_b
         # e_two_body = 0.5 tr[d_a v_a] + 0.5 tr[d_b v_b]  (each v_sigma = J - K_sigma)
         e_two_body = float(0.5 * (np.einsum("ij,ji->", d_a, v_a) + np.einsum("ij,ji->", d_b, v_b)))
         return v_a, v_b, e_two_body

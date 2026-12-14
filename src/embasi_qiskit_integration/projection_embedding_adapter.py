@@ -3741,10 +3741,9 @@ class ProjectionEmbeddingAdapter:
         # `0.5 tr[d veff]`: that identity holds for the restricted `J - K/2` only, since the
         # exchange self-interaction stops factoring out once the channels have different K.
         if not np.any(dm_core_a) and not np.any(dm_core_b):
-            # No frozen core: the unrestricted J/K fold is exactly zero, so a backend
-            # without an HF evaluator (SIESTA: PBE low level, exact exchange only in the
-            # QCOMP ERIs) needs no exact-exchange path here.  A *nonzero* core still
-            # requires veff_uhf and fails with its capability error, which is correct.
+            # No frozen core: the unrestricted J/K fold is exactly zero, so skip both
+            # routes.  A nonzero core goes through veff_uhf, which falls back to the AO
+            # ERIs when the backend has no HF evaluator (SIESTA).
             veff_in_a = veff_in_b = np.zeros_like(dm_core_a)
             e_core_two_body = 0.0
             veff_spin_free = False
