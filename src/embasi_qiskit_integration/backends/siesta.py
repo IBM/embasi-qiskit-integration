@@ -516,6 +516,16 @@ def siesta_calculator(
         symlink_pseudos=False,
         fdf_arguments=fdf_arguments,
     )
+    # Whole-system spin (Nalpha - Nbeta) for EmbASI's get_qm_input_spin,
+    # reported ONLY when the spin is actually pinned: with --unrestricted and
+    # --siesta_spin_fix, FixSpin/TotalSpin forces SIESTA to converge at
+    # exactly --spin, so the value can be trusted.  Without FixSpin, SIESTA
+    # may converge at a different spin than requested -- reporting --spin
+    # then would make EmbASI silently fill the channels at the wrong spin,
+    # so the attribute is left unset (None) and UNO-SPADE refuses to run
+    # rather than guess.
+    if getattr(cfg, "unrestricted", False) and getattr(cfg, "siesta_spin_fix", None) is not None:
+        calc._eqi_input_spin = int(getattr(cfg, "spin", 0))
     return calc
 
 

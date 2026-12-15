@@ -162,6 +162,21 @@ class SiestaAdapter(QMCodeASIAdapter):
         values = {"NetCharge": charge} if abs(charge) > 1e-12 else {}
         return _set_fdf(calc, values)
 
+    def get_qm_input_spin(self, calc: Any) -> Any:
+        """Whole-system spin (Nalpha - Nbeta) configured by the workflow.
+
+        ``siesta_calculator`` stashes it as ``_eqi_input_spin`` -- but only
+        when the spin is pinned (``--unrestricted`` + ``--siesta_spin_fix``):
+        SIESTA expresses spin through fdf keys (Spin collinear / FixSpin /
+        TotalSpin), which EmbASI cannot read back from the calculator, and
+        without FixSpin SIESTA may converge at a different spin than
+        ``--spin`` requested -- reporting an unpinned value would make
+        EmbASI silently fill the channels at the wrong spin.  ``None``
+        (unset) propagates to ``AtomsEmbed.fragment_spin`` and makes
+        UNO-SPADE refuse to run rather than guess.
+        """
+        return getattr(calc, "_eqi_input_spin", None)
+
     # ------------------------------------------------------------------ #
     # Output directives
     # ------------------------------------------------------------------ #
