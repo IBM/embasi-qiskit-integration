@@ -516,6 +516,10 @@ def siesta_calculator(
         symlink_pseudos=False,
         fdf_arguments=fdf_arguments,
     )
+    # Whole-system spin (Nalpha - Nbeta) for EmbASI's get_qm_input_spin:
+    # SIESTA has no calculator-level spin attribute (the value lives in the
+    # fdf keys), so carry it on the object for the adapter to read back.
+    calc._eqi_input_spin = int(getattr(cfg, "spin", 0))
     return calc
 
 
