@@ -525,4 +525,9 @@ class SQDSolver(ActiveSpaceSolver):
             for core in result.circuits
         ]
         # Decompose the opaque fermionic gates so any statevector backend runs them.
-        return list(transpile(full, AerSimulator(), optimization_level=0))
+        # Transpile against Aer's standard basis gates with NO backend/coupling map.
+        from qiskit.circuit.library.standard_gates import get_standard_gate_name_mapping
+
+        std = set(get_standard_gate_name_mapping())
+        basis = [g for g in AerSimulator().configuration().basis_gates if g in std]
+        return list(transpile(full, basis_gates=basis, optimization_level=0))
