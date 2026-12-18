@@ -364,7 +364,7 @@ class SQDSolver(ActiveSpaceSolver):
         # Subspace diagonalizer. "torch_sci" (default) is IBM/sci-solvers'
         # TorchSCISolver, installed through the optional `sci-solvers` extra; a
         # spin-dependent Hamiltonian automatically uses its spin-orbital path.
-        # "qiskit_addon_sqd" is the addon's own PySCF selected-CI path and needs
+        # "qiskit_addon_sqd" is qiskit-sqd's own PySCF selected-CI path and needs
         # no extra; it is the fallback baseline, not a Qiskit-branded solver.
         self.sci_solver = sci_solver
         self.torch_sci_kwargs = dict(torch_sci_kwargs or {})

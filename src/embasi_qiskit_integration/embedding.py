@@ -950,7 +950,7 @@ class EmbeddingWorkflow(BaseSettings):
     # --- solver / sampling --- #
     solver: Literal["sqd", "fci"] = "sqd"
     # SQD subspace diagonalizer: IBM/sci-solvers' TorchSCISolver (default), or
-    # qiskit-addon-sqd's selected-CI.  A spin-dependent Hamiltonian
+    # qiskit-sqd's selected-CI.  A spin-dependent Hamiltonian
     # automatically uses the torch-sci spin-orbital path.
     sci_solver: str = "torch_sci"
     # None auto-detects CUDA, then Apple MPS, then CPU.  On a multi-GPU node the
