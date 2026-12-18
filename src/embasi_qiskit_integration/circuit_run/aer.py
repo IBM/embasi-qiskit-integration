@@ -5,9 +5,12 @@
 
 from __future__ import annotations
 
+from functools import cache
+
 from embasi_qiskit_integration.circuit_run.base import SamplerMixin
 
 
+@cache
 def available_aer_methods() -> tuple[str, ...]:
     """Simulation methods the installed Aer actually offers.
 
@@ -17,6 +20,29 @@ def available_aer_methods() -> tuple[str, ...]:
     from qiskit_aer import AerSimulator
 
     return tuple(AerSimulator().available_methods())
+
+
+@cache
+def aer_decompose_target(method: str | None = None):
+    """A width-unbounded :class:`~qiskit.transpiler.Target` of Aer's native operations.
+
+    Transpiling against ``AerSimulator()`` itself also enforces its qubit cap, which
+    is sized from this machine's RAM for a statevector and so rejects circuits MPS
+    or a QPU could run. This target keeps the operation set of ``method`` (an
+    unknown or ``None`` method falls back to ``"automatic"``, the union over
+    methods), including non-standard ones such as ``unitary`` and ``diagonal`` that
+    ``basis_gates=`` refuses, but drops the width and coupling constraints.
+    """
+    from qiskit.transpiler import Target
+    from qiskit_aer import AerSimulator
+
+    if method not in available_aer_methods():
+        method = "automatic"
+    source = AerSimulator(method=method).target
+    target = Target(num_qubits=None)
+    for name in source.operation_names:
+        target.add_instruction(source.operation_from_name(name), name=name)
+    return target
 
 
 class AerSampler(SamplerMixin):
