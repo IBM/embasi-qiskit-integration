@@ -465,9 +465,9 @@ class SQDSolver(ActiveSpaceSolver):
             )
 
         from qiskit import transpile
-        from qiskit_aer import AerSimulator
 
         from embasi_qiskit_integration.circuit_generator.sqdrift import build_sqdrift_circuits
+        from embasi_qiskit_integration.circuit_run.aer import aer_decompose_target
         from embasi_qiskit_integration.circuit_run.prep import (
             compose_full_circuit,
             resolve_initial_state,
@@ -524,10 +524,7 @@ class SQDSolver(ActiveSpaceSolver):
             )
             for core in result.circuits
         ]
-        # Decompose the opaque fermionic gates so any statevector backend runs them.
-        # Transpile against Aer's standard basis gates with NO backend/coupling map.
-        from qiskit.circuit.library.standard_gates import get_standard_gate_name_mapping
-
-        std = set(get_standard_gate_name_mapping())
-        basis = [g for g in AerSimulator().configuration().basis_gates if g in std]
-        return list(transpile(full, basis_gates=basis, optimization_level=0))
+        # Decompose the opaque fermionic gates into what the sampler's Aer method runs
+        # natively, without Aer's qubit cap; QPU samplers re-transpile to ISA anyway.
+        target = aer_decompose_target(getattr(self.sampler, "method", None))
+        return list(transpile(full, target=target, optimization_level=0))

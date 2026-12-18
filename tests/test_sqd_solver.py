@@ -231,3 +231,53 @@ def test_workflow_parses_torch_sci_parallel_options_from_cli(monkeypatch):
 
     monkeypatch.setattr(sys, "argv", ["prog", "--torch_sci_distributed", "true"])
     assert EmbeddingWorkflow().torch_sci_distributed is True
+
+
+def _wide_core(num_qubits: int = 40):
+    """An unmeasured core wider than Aer's statevector cap, with non-standard ops."""
+    from qiskit import QuantumCircuit
+    from qiskit.circuit.library import DiagonalGate, MCXGate, UCGate, UnitaryGate
+    from qiskit.quantum_info import random_unitary
+
+    opaque = QuantumCircuit(2, name="opaque_fermionic")
+    opaque.h(0)
+    opaque.cx(0, 1)
+    core = QuantumCircuit(num_qubits)
+    core.append(UnitaryGate(random_unitary(4, seed=1)), [0, 1])
+    core.append(DiagonalGate([1, 1j, -1, -1j]), [2, 3])
+    core.append(UCGate([np.eye(2), np.array([[0, 1], [1, 0]])]), [4, 5])
+    core.append(MCXGate(3), [6, 7, 8, 9])
+    core.append(opaque.to_gate(), [num_qubits - 2, num_qubits - 1])
+    return core
+
+
+@pytest.mark.parametrize("method", ["matrix_product_state", "statevector"])
+def test_build_circuits_past_the_statevector_cap(monkeypatch, method):
+    """Decomposition targets the sampler's Aer method with no width cap.
+
+    Transpiling against ``AerSimulator()`` refused anything wider than the
+    statevector memory cap at build time, though MPS or a QPU could run it. The
+    decomposed circuit must also keep only ops the chosen method runs natively.
+    """
+    from types import SimpleNamespace
+
+    from qiskit_aer import AerSimulator
+
+    from embasi_qiskit_integration.circuit_generator import sqdrift
+    from embasi_qiskit_integration.circuit_run.aer import AerSampler
+
+    core = _wide_core()
+    assert core.num_qubits > AerSimulator().num_qubits
+    fake = sqdrift.SqdriftBuildResult(circuits=[core], permutations=[None])
+    monkeypatch.setattr(sqdrift, "build_sqdrift_circuits", lambda *a, **k: fake)
+
+    sampler = AerSampler(method=method)
+    ham = SimpleNamespace(norb=core.num_qubits // 2, nelec=(2, 2))
+    (circuit,) = SQDSolver(sampler, seed=1, optimize=False).build_circuits(ham)
+
+    assert circuit.num_qubits == core.num_qubits
+    ops = set(circuit.count_ops())
+    assert ops <= set(AerSimulator(method=method).operation_names) | {"barrier"}
+    assert {"unitary", "diagonal"} <= ops and "opaque_fermionic" not in ops
+    if method == "matrix_product_state":
+        assert sum(sampler.run([circuit], shots=16, seed=1)[0].values()) == 16
