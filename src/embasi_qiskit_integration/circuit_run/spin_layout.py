@@ -3,10 +3,10 @@
 
 """Spin-block layout conventions for Jordan-Wigner bitstrings.
 
-This package agrees with ``qiskit-addon-sqd``: in a bit array the *right* half (higher
-indices) is the alpha sector. The addon states it outright -- "the alpha part
+This package agrees with ``qiskit-sqd``: in a bit array the *right* half (higher
+indices) is the alpha sector. qiskit-sqd states it outright -- "the alpha part
 concatenated on the right-hand side" -- and splits on ``samples[:, norb:]`` for alpha,
-``samples[:, :norb]`` for beta. Counts produced here feed the addon directly, with no
+``samples[:, :norb]`` for beta. Counts produced here feed qiskit-sqd directly, with no
 conversion.
 
 The naming below exists for an *external* producer that emits the mirrored order:
@@ -57,7 +57,7 @@ def create_hf_reference(*, num_orbitals: int, num_elec_a: int, num_elec_b: int) 
 
     Beta block in the first ``norb`` entries, alpha in the last ``norb``, with the
     occupied orbitals at the *highest* index of each block. As an array this is the same
-    right-half-is-alpha convention the addon uses -- ``arr[norb:]`` is the alpha
+    right-half-is-alpha convention qiskit-sqd uses -- ``arr[norb:]`` is the alpha
     occupation -- so it is the array form of an externally-supplied reference
     determinant, useful for asserting a layout assumption rather than re-deriving it by
     hand.

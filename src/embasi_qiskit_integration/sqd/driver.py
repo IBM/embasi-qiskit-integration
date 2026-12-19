@@ -3,18 +3,19 @@
 
 """SQD driver: measurement counts -> energy + RDMs.
 
-Wraps ``qiskit_addon_sqd``'s high-level
-:func:`~qiskit_addon_sqd.fermion.diagonalize_fermionic_hamiltonian`, which runs
+Wraps ``qiskit_sqd``'s high-level
+:func:`~qiskit_sqd.fermion.diagonalize_fermionic_hamiltonian`, which runs
 the configuration-recovery + projection + diagonalization loop in the fermionic
 CI space and returns an ``SCIResult`` carrying spin-summed ``rdm1``/``rdm2``.
 
 The total energy is ``result.energy + ham.e_core``; per-iteration energies are
-collected via the addon's ``callback`` hook and stored in ``diagnostics``.
+collected via qiskit-sqd's ``callback`` hook and stored in ``diagnostics``.
 """
 
 from __future__ import annotations
 
 import contextlib
+import importlib
 import os
 
 import numpy as np
@@ -29,7 +30,7 @@ from embasi_qiskit_integration.contract import EmbeddedHamiltonian, SolverResult
 def _solve_sci_batch_from_reference(
     ci_strings, one_body_tensor, two_body_tensor, norb, nelec, *, spin_sq=None
 ):
-    """The addon's ``solve_sci_batch``, but each Davidson starts from the aufbau determinant.
+    """qiskit-sqd's ``solve_sci_batch``, but each Davidson starts from the aufbau determinant.
 
     Left to itself, pyscf's ``selected_ci.kernel_fixed_space`` starts from the single
     lowest-diagonal determinant (plus 1e-5 noise).  Near dissociation that determinant
@@ -40,7 +41,7 @@ def _solve_sci_batch_from_reference(
     determinant keeps pyscf's own guess.
     """
     from pyscf.fci import selected_ci
-    from qiskit_addon_sqd.fermion import solve_sci
+    from qiskit_sqd.fermion import solve_sci
 
     ref_a, ref_b = (1 << nelec[0]) - 1, (1 << nelec[1]) - 1
     results = []
@@ -85,10 +86,12 @@ _RDM2_KWARG = {
 }
 
 
-#: qiskit-addon-sqd's built-in selected-CI path.  It is not a solver named after
-#: the Qiskit ecosystem: the addon supplies :func:`solve_sci`, which runs PySCF's
+#: qiskit-sqd's built-in selected-CI path.  It is not a solver named after the
+#: Qiskit ecosystem: qiskit-sqd supplies :func:`solve_sci`, which runs PySCF's
 #: selected-CI diagonalization.  The explicit name keeps it distinct from the
 #: optional ``sci-solvers`` backends (and from sci-solvers' own ``pyscf`` entry).
+#: The name predates the rename of ``qiskit-addon-sqd`` to ``qiskit-sqd`` and is
+#: kept so existing ``sci_solver=`` selections keep working.
 QISKIT_ADDON_SOLVER = "qiskit_addon_sqd"
 
 
@@ -102,9 +105,9 @@ def _available_solvers(available: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def resolve_sci_solver(name: str, spin_sq: float | None, torch_sci_kwargs: dict | None):
-    """Return the ``sci_solver`` callable for qiskit-addon-sqd.
+    """Return the ``sci_solver`` callable for qiskit-sqd.
 
-    ``"qiskit_addon_sqd"`` wraps the addon's PySCF selected-CI batch solver with
+    ``"qiskit_addon_sqd"`` wraps qiskit-sqd's PySCF selected-CI batch solver with
     the aufbau starting vector and needs no extra.  Every other name is
     dispatched through IBM/sci-solvers'
     :func:`~sci_solvers.energy_solvers.factory.create_solver` (``torch_sci`` is
@@ -115,7 +118,7 @@ def resolve_sci_solver(name: str, spin_sq: float | None, torch_sci_kwargs: dict 
     is rejected: its flat pair basis is not consumable by
     ``diagonalize_fermionic_hamiltonian``; the SQD loop uses ``tpb``.
 
-    ``symmetrize_spin=False`` is deliberate: qiskit-addon-sqd already passes
+    ``symmetrize_spin=False`` is deliberate: qiskit-sqd already passes
     separate alpha/beta CI-string batches, and the open-shell SQD path must not
     merge them.  A solver that needs closed-shell spin symmetry can still be
     configured through its own options.
@@ -140,7 +143,7 @@ def resolve_sci_solver(name: str, spin_sq: float | None, torch_sci_kwargs: dict 
         if kwargs.get("mode", "tpb") != "tpb":
             raise NotImplementedError(
                 "torch-sci's gdb (pair) mode returns a flat pair basis that "
-                "qiskit-addon-sqd's diagonalize_fermionic_hamiltonian cannot "
+                "qiskit-sqd's diagonalize_fermionic_hamiltonian cannot "
                 "consume; use mode='tpb' for the SQD loop."
             )
         import torch
@@ -187,7 +190,7 @@ def resolve_sci_solver(name: str, spin_sq: float | None, torch_sci_kwargs: dict 
     if rdm2_kwarg is not None:
         kwargs.setdefault(rdm2_kwarg, True)
 
-    # The unified interface exposes the qiskit-addon-sqd callable and returns
+    # The unified interface exposes the qiskit-sqd callable and returns
     # SCIResult objects (torch's raw __call__ returns EigenStates instead).
     try:
         solver = create_solver(name, **kwargs)
@@ -197,7 +200,7 @@ def resolve_sci_solver(name: str, spin_sq: float | None, torch_sci_kwargs: dict 
     if name == "torch_sci" and spin_sq is not None:
         import functools
 
-        # qiskit-addon-sqd's loop calls the solver without a spin_sq argument;
+        # qiskit-sqd's loop calls the solver without a spin_sq argument;
         # torch-sci accepts it per call, so pin the requested sector here.
         return functools.partial(callable, spin_sq=spin_sq)
     return callable
@@ -230,17 +233,17 @@ def _normalise_rdm1_pair(pair: np.ndarray, nelec: tuple[int, int]) -> tuple[np.n
 
 
 def _force_single_process_sqd() -> None:
-    """Reset qiskit-addon-sqd's MPI auto-detection to single-process.
+    """Reset qiskit-sqd's MPI auto-detection to single-process.
 
-    The addon detects MPI from the launch environment at import time and runs
+    qiskit-sqd detects MPI from the launch environment at import time and runs
     ``diagonalize_fermionic_hamiltonian`` as an SPMD collective over
-    ``MPI.COMM_WORLD`` (see ``qiskit_addon_sqd.processes.broadcast``).  This
-    workflow solves on rank 0 only and broadcasts the result, so the addon's
+    ``MPI.COMM_WORLD`` (see ``qiskit_sqd.processes.run_on_control_process``).  This
+    workflow solves on rank 0 only and broadcasts the result, so qiskit-sqd's
     first internal broadcast would otherwise be consumed by rank 1's waiting
     result broadcast: rank 1 receives a list of CI-string batches instead of a
     :class:`SolverResult`, and the workflow fails at ``result.energy``.
 
-    The addon's own docs say a non-collective solver requires a single-process
+    qiskit-sqd's own docs say a non-collective solver requires a single-process
     caller, which is what the rank-0-only solve contract provides.  That covers
     the built-in PySCF path and torch-sci: its ``devices=`` pool and
     self-spawned ``distributed=`` state-vector ranks are created inside this
@@ -252,8 +255,8 @@ def _force_single_process_sqd() -> None:
     so the guard does not remove a capability that existed here.
     """
     try:
-        from qiskit_addon_sqd import processes
-    except ImportError:  # pragma: no cover - qiskit-addon-sqd is a hard dependency
+        from qiskit_sqd import processes
+    except ImportError:  # pragma: no cover - qiskit-sqd is a hard dependency
         return
     group = getattr(processes, "_ProcessGroup", None)
     if group is None:  # pragma: no cover - private state removed upstream
@@ -261,7 +264,8 @@ def _force_single_process_sqd() -> None:
     processes._process_group = group()
 
 
-#: The environment variables ``qiskit_addon_sqd.processes._detect_mpi`` probes.
+#: The environment variables ``qiskit_sqd.processes._detect_mpi`` (and the legacy
+#: ``qiskit_addon_sqd.processes._detect_mpi``) probes.
 _ADDON_MPI_ENV_VARS = (
     "OMPI_COMM_WORLD_SIZE",  # OpenMPI
     "PMI_SIZE",  # Intel MPI / MPICH
@@ -351,14 +355,15 @@ def _torch_sci_spawns_workers(sci_solver: str, torch_sci_kwargs: dict | None) ->
 
 @contextlib.contextmanager
 def _hidden_addon_mpi_env():
-    """Hide the MPI environment that the addon's import-time detection probes.
+    """Hide the MPI environment that qiskit-sqd's import-time detection probes.
 
     Both spawned mechanisms hit this: the ``devices=`` multi-GPU pool and the
     self-spawned ``distributed=`` state-vector ranks.  Each is built from
     ``multiprocessing`` "spawn" workers, and each worker re-imports torch-sci's
     adapter, which imports ``qiskit_addon_sqd.fermion`` ->
-    ``qiskit_addon_sqd.processes``.  A worker inherits the MPI environment but
-    is not an MPI rank, so the addon's detection would make it initialize
+    ``qiskit_addon_sqd.processes`` (sci-solvers still builds on the legacy
+    package).  A worker inherits the MPI environment but
+    is not an MPI rank, so that detection would make it initialize
     mpi4py at import and the worker hangs (or aborts) before it is ever ready.
     The parent already holds a live communicator and the solve issues no MPI
     calls after :func:`_force_single_process_sqd`, so hiding the variables for
@@ -398,33 +403,33 @@ def run_sqd(
             invariant under exchanging the two spins.  ``None`` (default) derives it
             from the sector: ``True`` for a closed shell, ``False`` when
             ``n_alpha != n_beta``.  Merging pools of different Hamming weight is
-            meaningless, and the addon rejects it outright, so an explicit ``True``
+            meaningless, and qiskit-sqd rejects it outright, so an explicit ``True``
             on an open-shell ``ham`` raises here rather than deeper in the stack.
         spin_sq: target total spin ``S(S+1)`` to project onto. ``None`` (default)
-            imposes no projection, matching the addon's own default -- the solve then
+            imposes no projection, matching qiskit-sqd's own default -- the solve then
             returns the variationally lowest state in the ``nelec`` sector *whatever its
             multiplicity*, since ``nelec`` fixes only ``Sz``, never ``S``. Set it when a
             wrong-``S`` state could lie below the one you want (an ``Sz = 0`` open-shell
-            sector holds both singlet and triplet). Threaded via the addon's
+            sector holds both singlet and triplet). Threaded via qiskit-sqd's
             ``sci_solver`` hook, since ``diagonalize_fermionic_hamiltonian`` takes no
             ``spin_sq`` of its own; the penalty is applied by ``fci.addons.fix_spin_``.
             Note it *penalises* the wrong multiplicity rather than searching for a
             higher-``S`` state, so it cannot raise the answer above the true ground
             state of the sector.
         initial_occupancies: per-spin ``(occ_alpha, occ_beta)`` prior seeding
-            configuration recovery. Without it the addon postselects the first
+            configuration recovery. Without it qiskit-sqd postselects the first
             iteration on the exact ``(n_alpha, n_beta)`` sector instead, and raises if
             nothing survives -- likelier open shell, where the asymmetric target sector
             is a smaller slice of a noisy distribution with no spin degeneracy to help.
         include_configurations: configurations to force into every subspace (e.g. the
-            Hartree-Fock determinant), as the addon's ``include_configurations``.
+            Hartree-Fock determinant), as qiskit-sqd's ``include_configurations``.
         seed: RNG seed (int) for the SQD sampling — deterministic when set.
         sci_solver: ``"qiskit_addon_sqd"`` (default here) for the
-            aufbau-starting PySCF selected-CI path supplied by qiskit-addon-sqd,
+            aufbau-starting PySCF selected-CI path supplied by qiskit-sqd,
             ``"torch_sci"`` for IBM/sci-solvers, or any other name from
             ``sci_solvers.energy_solvers.factory.AVAILABLE_SOLVERS``.  The
             public :class:`SQDSolver` default is ``"torch_sci"``; this low-level
-            helper keeps the dependency-free addon path as its own default.
+            helper keeps the dependency-free qiskit-sqd path as its own default.
             A spin-dependent ``ham`` is supported only by the ``"torch_sci"``
             spin-orbital path; other solvers raise a clear error instead of
             silently using the spin-averaged Hamiltonian.
@@ -436,15 +441,21 @@ def run_sqd(
     """
     from qiskit.primitives import BitArray
 
-    # Import with the MPI env hidden: the addon runs its detection at import
+    # Import with the MPI env hidden: qiskit-sqd runs its detection at import
     # time, and initialising mpi4py here as a non-rank (under torchrun, or a
     # Slurm allocation that exports SLURM_NTASKS) can hang before the guard
     # below runs.  Under a real MPI launch mpi4py is already initialised, so
     # hiding the variables only affects the detection, not the live group.
+    # sci-solvers still imports the legacy qiskit-addon-sqd, which runs the
+    # same detection; import it here too so the solver factory below finds it
+    # cached instead of probing the environment unguarded.
     with _hidden_addon_mpi_env():
-        from qiskit_addon_sqd.fermion import diagonalize_fermionic_hamiltonian
+        from qiskit_sqd.fermion import diagonalize_fermionic_hamiltonian
 
-    # Rank-0-only by contract: stop the addon's COMM_WORLD SPMD collectives
+        with contextlib.suppress(ImportError):
+            importlib.import_module("qiskit_addon_sqd.processes")
+
+    # Rank-0-only by contract: stop qiskit-sqd's COMM_WORLD SPMD collectives
     # from consuming the caller's result broadcast (see the helper).
     _force_single_process_sqd()
 
@@ -550,12 +561,12 @@ def run_sqd(
     rdm1a: np.ndarray | None = None
     rdm1b: np.ndarray | None = None
     try:
-        # qiskit-addon-sqd's make_rdm1s operates in float64; upcast a float32
+        # qiskit-sqd's make_rdm1s operates in float64; upcast a float32
         # MPS amplitude array before building the RDMs.
         state = result.sci_state
         amplitudes = np.asarray(state.amplitudes)
         if amplitudes.dtype != np.float64:
-            from qiskit_addon_sqd.fermion import SCIState
+            from qiskit_sqd.fermion import SCIState
 
             state = SCIState(
                 amplitudes=amplitudes.astype(np.float64),
@@ -579,7 +590,7 @@ def run_sqd(
         rdm1 = _normalise_rdm1(rdm1, sum(ham.nelec))
 
     # Extract SQD subspace dimension: the actual number of configurations diagonalized.
-    # Per qiskit-addon-sqd's docstring, "the full dimension of the SCI subspace is the
+    # Per qiskit-sqd's docstring, "the full dimension of the SCI subspace is the
     # product of the dimensions of the individual spin sectors", enforced as an
     # invariant in SCIState: amplitudes.shape == (len(ci_strs_a), len(ci_strs_b)).
     # So the total is amplitudes.size.
@@ -589,7 +600,7 @@ def run_sqd(
     except Exception:  # noqa: BLE001, S110  # pragma: no cover - diagnostic only, never fatal
         pass
     # Note: there is no "number of recovered determinants" field exposed by
-    # qiskit-addon-sqd.configuration_recovery or SCIResult/SCIState (configuration
+    # qiskit_sqd.configuration_recovery or SCIResult/SCIState (configuration
     # recovery operates on an internal bitstring matrix each iteration that is never
     # retained in the returned result). Leave this field unmapped in diagnostics.
 
@@ -597,13 +608,13 @@ def run_sqd(
     iteration_totals = [e + ham.e_core for e in iteration_energies]
 
     diagnostics = {
-        "solver": "qiskit-addon-sqd",
+        "solver": "qiskit-sqd",
         "sci_solver": (
             "torch-sci-spinless"
             if spin_solver_backend == "torch_sci_spin"
             else "torch-sci-solver"
             if sci_solver == "torch_sci"
-            else "qiskit-addon-sqd:solve-sci"
+            else "qiskit-sqd:solve-sci"
             if sci_solver == QISKIT_ADDON_SOLVER
             else f"sci-solvers:{sci_solver}"
         ),

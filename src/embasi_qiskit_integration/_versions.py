@@ -10,6 +10,7 @@ import importlib.metadata as _md
 _PACKAGES = (
     "qiskit",
     "qiskit-aer",
+    "qiskit-sqd",
     "qiskit-addon-sqd",
     "qiskit-fermions",
     "qiskit-ibm-runtime",

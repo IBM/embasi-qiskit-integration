@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changed
+- SQD now runs on `qiskit-sqd` (>=1.0), the successor of the deprecated
+  `qiskit-addon-sqd`; the `quantum` extra installs it instead. The loop's interface is
+  unchanged. `sci_solver="qiskit_addon_sqd"` keeps its name, while the diagnostics now
+  report `"solver": "qiskit-sqd"` and `"qiskit-sqd:solve-sci"`. qiskit-sqd requires
+  PySCF >=2.15. The `sci-solvers` extra still pulls in `qiskit-addon-sqd`, which
+  `run_sqd` imports with the MPI environment hidden, as it does for qiskit-sqd.
 - `--spin` without `--unrestricted` no longer requests a spin-polarized mean field. It
   fixes the active-space M_s sector while the reference stays spin-paired (even 2M_s
   only): the restricted downfold keeps A's electron count fixed and reclassifies

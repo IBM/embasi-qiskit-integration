@@ -2,7 +2,7 @@
 
 Integration library coupling **[EmbASI](https://github.com/tamm-cci/EmbASI)**
 projection-based embedding with the **Qiskit** stack (`qiskit-fermions`,
-`qiskit-addon-sqd`, `ffsim`) to run **Sample-based Quantum Diagonalization (SQD)**
+`qiskit-sqd`, `ffsim`) to run **Sample-based Quantum Diagonalization (SQD)**
 inside an embedding workflow.
 
 The quantum path (integrals → circuit → sampling → SQD → energy and RDMs) runs and
@@ -28,7 +28,7 @@ Everything else is an extra:
 
 | Extra | Installs | Needed for |
 |---|---|---|
-| `quantum` | `qiskit-aer`, `qiskit-addon-sqd`, `ffsim` | `SQDSolver`, Aer sampling |
+| `quantum` | `qiskit-aer`, `qiskit-sqd`, `ffsim` | `SQDSolver`, Aer sampling |
 | `fermions` | `qiskit-fermions>=0.3.1,<0.4` | SqDRIFT circuits (any non-mock SQD run) |
 | `relabel` | `pyomo`, `highspy`, `ortools` | [mode relabeling](#mode-relabeling-optimize); makes `SQDSolver`'s default `optimize` probe resolve to `True` |
 | `sci-solvers` | `sci-solvers` + `torch-sci-solver[sqd]` from [IBM/sci-solvers](https://github.com/IBM/sci-solvers); pulls `torch`; Python ≥3.12 | `torch_sci` (default) and the other `--sci_solver` backends |
@@ -95,7 +95,7 @@ print(res.energy)  # within 2e-3 Ha of FCI
 `SQDSolver` defaults to `sci_solver="torch_sci"` (the `sci-solvers` extra) and
 `optimize=None`, which resolves to `True` when the `relabel` extra is available
 and `False` otherwise. The dependency-free baseline is
-`sci_solver="qiskit_addon_sqd"`: qiskit-addon-sqd's own `solve_sci`/PySCF
+`sci_solver="qiskit_addon_sqd"`: qiskit-sqd's own `solve_sci`/PySCF
 selected-CI path. The baseline comes first because it needs no optional solver
 package; `torch_sci` is the default public path added on top of it. For an
 offline, deterministic run,
@@ -138,7 +138,7 @@ quantum solve on rank 0 only, so that topology is not supported; use
 `--torch_sci_distributed` without an external launcher instead, and torch-sci
 spawns its own ranks. MPS runs in float32 because it has no float64.
 torch-sci runs in `tpb` mode in the SQD loop; its GDB pair mode returns a flat
-pair basis that qiskit-addon-sqd's diagonalization loop cannot consume, so the
+pair basis that qiskit-sqd's diagonalization loop cannot consume, so the
 integration rejects `gdb` with a clear error. `--torch_sci_apply_ab_projection`
 exposes the engine's αβ projection. Without the extra, the torch path raises an
 install hint and its test skips.
@@ -152,7 +152,7 @@ clear error for a spin-dependent Hamiltonian instead of silently averaging it.
 `spin_sq` projection is not supported on this path, and the dense `(2*norb)^4`
 ERI makes it most suitable for moderate active spaces. The spin path uses
 torch-sci's flat spinless engine; GDB pair mode is not compatible with the
-addon's SQD loop.
+qiskit-sqd SQD loop.
 
 #### Aer simulation methods
 
@@ -247,7 +247,7 @@ Output is `<jobdir>/result.npz` (or `result.ERROR` on failure). CLI defaults are
 `--shots 1000` per circuit, `--optimization_level 1`, `--seed 42`; `--watch`
 waits for `job.fcidump` (default timeout 300 s). SQD defaults to
 `sci_solver="torch_sci"` (the `sci-solvers` extra); pass
-`--sci_solver qiskit_addon_sqd` for qiskit-addon-sqd's built-in PySCF path.
+`--sci_solver qiskit_addon_sqd` for qiskit-sqd's built-in PySCF path.
 
 **`--sqd_method`** selects how the SqDRIFT ansatz is built (also accepted by
 `scripts/embedding_workflow.py`):

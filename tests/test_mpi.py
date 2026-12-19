@@ -166,7 +166,7 @@ def test_rank0_solve_broadcasts_result():
 def test_rank0_solve_broadcasts_sqd_result(tmp_path):
     """The SQD result reaches every rank under ``mpirun -n 2``.
 
-    qiskit-addon-sqd detects MPI from the launch environment and runs its
+    qiskit-sqd detects MPI from the launch environment and runs its
     diagonalization loop as an SPMD collective on ``COMM_WORLD``.  The workflow
     solves on rank 0 only, so without the single-process guard in ``run_sqd``
     the addon's first internal broadcast is consumed by rank 1's waiting result
@@ -224,7 +224,7 @@ def test_spawned_torch_sci_worker_stays_single_process():
 
     Both parallelism modes (``devices=`` and self-spawned ``distributed=``)
     build workers with ``multiprocessing`` "spawn"; each re-imports torch-sci's
-    adapter, which imports qiskit-addon-sqd's process detection.  Without
+    adapter, which imports the SQD package's process detection.  Without
     hiding the MPI env, the worker calls mpi4py's initializer as a non-rank and
     hangs before it is ready (measured: never reports back).
     """

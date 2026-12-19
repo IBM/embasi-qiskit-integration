@@ -3,15 +3,15 @@
 
 """Spin-resolved selected-CI diagonalization for SQD.
 
-The stock ``qiskit_addon_sqd`` path takes one spatial ``h1``/``h2`` pair, so a
+The stock ``qiskit_sqd`` path takes one spatial ``h1``/``h2`` pair, so a
 spin-dependent embedding Hamiltonian would otherwise be solved with its
 spin-averaged one-body operator and alpha-only two-body tensor (ROHF-like).
 This module encodes the exact ``(h1a, h1b, h2_aa, h2_ab, h2_bb)`` tensors as a flat
 spin-orbital Hamiltonian over ``2*norb`` orbitals and hands it to torch-sci's
-spinless engine.  It only changes the representation: the addon's
+spinless engine.  It only changes the representation: qiskit-sqd's
 configuration-recovery loop, subspace sampling, and carryover are unchanged.
 
-Orbitals ``[0, norb)`` are alpha and ``[norb, 2*norb)`` beta.  An addon
+Orbitals ``[0, norb)`` are alpha and ``[norb, 2*norb)`` beta.  A qiskit-sqd
 ``(strs_a, strs_b)`` batch maps to spin-orbital bitmasks
 ``strs_a | (strs_b << norb)``.  torch-sci therefore sees the determinant space
 as a generic open-shell ``N = n_alpha + n_beta`` problem, with no spin symmetry
@@ -137,7 +137,7 @@ def _amplitudes_from_flat(flat_strs, amplitudes, strs_a, strs_b, norb: int) -> n
 
 def _spatial_rdms(amplitudes, strs_a, strs_b, norb, nelec):
     """Addon-convention RDMs from spatial CI amplitudes."""
-    from qiskit_addon_sqd.fermion import SCIState
+    from qiskit_sqd.fermion import SCIState
 
     # PySCF's selected_ci C kernels read the CI vector through a raw pointer and
     # do not honour non-contiguous strides; force C order here too.
@@ -170,7 +170,7 @@ def make_torch_spin_orbital_solver(
     """Return an ``sci_solver`` callable using torch-sci's spinless engine.
 
     torch-sci's flat spin-orbital path is selected by passing a scalar particle
-    number.  It sees the same ``2*norb`` Hamiltonian and the addon's CI strings
+    number.  It sees the same ``2*norb`` Hamiltonian and qiskit-sqd's CI strings
     mapped to spin-orbital bitmasks.
     """
     _validate_spin_hamiltonian(ham)
@@ -234,7 +234,7 @@ def make_torch_spin_orbital_solver(
         nelec_=None,
         **call_kwargs,
     ):
-        from qiskit_addon_sqd.fermion import SCIResult
+        from qiskit_sqd.fermion import SCIResult
 
         if norb_ is not None and int(norb_) != norb:
             raise ValueError(f"norb mismatch: solver built for {norb}, called with {norb_}")

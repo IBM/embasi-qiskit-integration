@@ -80,7 +80,7 @@ def test_sqd_deterministic_with_seed(n2_ham, mock_counts):
 
 def test_sqd_diagnostics_present(sqd_result):
     d = sqd_result.diagnostics
-    assert d["solver"] == "qiskit-addon-sqd"
+    assert d["solver"] == "qiskit-sqd"
     assert d["n_shots"] == 100_000
     assert d["n_distinct_bitstrings"] > 1
 
@@ -169,10 +169,10 @@ def test_force_single_process_sqd_resets_the_addon_mpi_group(monkeypatch):
     one of the addon's internal CI-batch broadcasts instead of the
     ``SolverResult``.  The helper restores the addon's single-process default.
     """
-    processes = pytest.importorskip("qiskit_addon_sqd.processes")
+    processes = pytest.importorskip("qiskit_sqd.processes")
     group = getattr(processes, "_ProcessGroup", None)
     if group is None:
-        pytest.skip("this qiskit-addon-sqd exposes no MPI process-group state")
+        pytest.skip("this qiskit-sqd exposes no MPI process-group state")
     monkeypatch.setattr(
         processes,
         "_process_group",
