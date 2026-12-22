@@ -24,7 +24,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-quantum  = ["qiskit-aer", "qiskit-sqd>=1.0", "ffsim"]
+# ffsim >=0.0.87 and samplomatic >=0.22 no longer depend on orjson (CVE-2026-120506,
+# orjson >=3.10.6,<=3.13.0, no fixed release); samplomatic uses meteorjson instead.
+quantum  = ["qiskit-aer", "qiskit-sqd>=1.0", "ffsim>=0.0.87"]
 # Pinned: 0.2.0's evolution operator carries complex coefficients, which qiskit's
 # PauliEvolutionGate rejects ("Operator contains complex coefficients"), failing the
 # SqDRIFT circuit tests.  Unpin once the generator is updated for that change.
@@ -34,7 +36,7 @@ fermions = ["qiskit-fermions>=0.3.1,<0.4.0"]
 # models, as does presolve=off. Lift once a HiGHS release solves them.
 # ortools: the CP-SAT relabel backend (relabel_solver="cpsat").
 relabel  = ["pyomo>=6.7", "highspy>=1.7,<1.14", "ortools>=9.15"]
-hardware = ["qiskit-ibm-runtime", "samplomatic"]
+hardware = ["qiskit-ibm-runtime", "samplomatic>=0.22"]
 embed    = ["embasi @ git+https://github.com/tamm-cci/EmbASI.git@qm-code-adapter"]
 # SIESTA ASI flavour 3. This installs ONLY the ASI Python wrapper + h5py --
 # SIESTA itself is never a Python dependency. Build it locally (see
@@ -45,13 +47,13 @@ embed    = ["embasi @ git+https://github.com/tamm-cci/EmbASI.git@qm-code-adapter
 siesta   = ["asi4py @ git+https://gitlab.com/pvst/asi.git@303a9d7#subdirectory=pyasi", "h5py>=3"]
 # IBM/sci-solvers: the unified selected-CI solver interface (torch_sci is the
 # default, but sbd/dice/arpack/... are available through the same
-# create_solver() API).  The top-level package and its torch-sci-solver
-# workspace member are both installed from the public GitHub monorepo.
+# create_solver() API).  Installed from the public GitHub monorepo; since
+# sci-solvers 0.2.0 it also ships the TorchSCI engine (`torch_sci_solver` is
+# kept as an alias), so there is no separate torch-sci-solver package.
 # torch is a transitive dependency (large; included by `all`).
-# TODO(sci-solvers): replace with versioned PyPI dependencies when published.
+# TODO(sci-solvers): replace with a versioned PyPI dependency when published.
 sci-solvers = [
     "sci-solvers @ git+https://github.com/IBM/sci-solvers.git ; python_version >= '3.12'",
-    "torch-sci-solver[sqd] @ git+https://github.com/IBM/sci-solvers.git#subdirectory=packages/torch-sci-solver ; python_version >= '3.12'",
 ]
 # An MPI runtime for the mpi4py that EmbASI imports, for Linux hosts with none.
 # Opt-in, and not part of `all`: mpi4py loads a library in .venv/lib before the system
