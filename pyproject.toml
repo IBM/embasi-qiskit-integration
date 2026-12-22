@@ -24,7 +24,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-quantum  = ["qiskit-aer", "qiskit-sqd>=1.0", "ffsim"]
+# ffsim >=0.0.87 and samplomatic >=0.22 no longer depend on orjson (CVE-2026-120506,
+# orjson >=3.10.6,<=3.13.0, no fixed release); samplomatic uses meteorjson instead.
+quantum  = ["qiskit-aer", "qiskit-sqd>=1.0", "ffsim>=0.0.87"]
 # Pinned: 0.2.0's evolution operator carries complex coefficients, which qiskit's
 # PauliEvolutionGate rejects ("Operator contains complex coefficients"), failing the
 # SqDRIFT circuit tests.  Unpin once the generator is updated for that change.
@@ -34,7 +36,7 @@ fermions = ["qiskit-fermions>=0.3.1,<0.4.0"]
 # models, as does presolve=off. Lift once a HiGHS release solves them.
 # ortools: the CP-SAT relabel backend (relabel_solver="cpsat").
 relabel  = ["pyomo>=6.7", "highspy>=1.7,<1.14", "ortools>=9.15"]
-hardware = ["qiskit-ibm-runtime", "samplomatic"]
+hardware = ["qiskit-ibm-runtime", "samplomatic>=0.22"]
 embed    = ["embasi @ git+https://github.com/tamm-cci/EmbASI.git@qm-code-adapter"]
 # SIESTA ASI flavour 3. This installs ONLY the ASI Python wrapper + h5py --
 # SIESTA itself is never a Python dependency. Build it locally (see
