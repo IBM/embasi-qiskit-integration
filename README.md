@@ -31,7 +31,7 @@ Everything else is an extra:
 | `quantum` | `qiskit-aer`, `qiskit-sqd`, `ffsim` | `SQDSolver`, Aer sampling |
 | `fermions` | `qiskit-fermions>=0.3.1,<0.4` | SqDRIFT circuits (any non-mock SQD run) |
 | `relabel` | `pyomo`, `highspy`, `ortools` | [mode relabeling](#mode-relabeling-optimize); makes `SQDSolver`'s default `optimize` probe resolve to `True` |
-| `sci-solvers` | `sci-solvers` + `torch-sci-solver[sqd]` from [IBM/sci-solvers](https://github.com/IBM/sci-solvers); pulls `torch`; Python ≥3.12 | `torch_sci` (default) and the other `--sci_solver` backends |
+| `sci-solvers` | `sci-solvers` from [IBM/sci-solvers](https://github.com/IBM/sci-solvers); pulls `torch`; Python ≥3.12 | `torch_sci` (default) and the other `--sci_solver` backends |
 | `hardware` | `qiskit-ibm-runtime`, `samplomatic` | `RuntimeSampler`, readout characterisation |
 | `embed` | EmbASI (git, `qm-code-adapter`) and its ASI stack (`ase`, `asi4py`, `mpi4py`, `scalapack4py`) | `scripts/embedding_workflow.py`, EmbASI-marked tests |
 | `siesta` | `asi4py` git pin (ASI flavour 3) + `h5py` | `--qm_code siesta` (SIESTA itself is not a Python dependency) |
